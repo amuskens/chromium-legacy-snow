@@ -54,7 +54,7 @@ Chromium with the switches 10.6 needs and logs to `~/Library/Logs/ChromiumSnow.l
 **GPU.** Pages are rasterized and composited on the graphics card through ANGLE's OpenGL
 backend, on 10.6's OpenGL 2.1. Measured on a 2011 MacBook Pro (Radeon HD 6750M): the WebGL
 Aquarium demo with 500 fish at about 22 frames a second, 720p H.264 video with about 1% of
-frames dropped (decoded in software, drawn by the card), GPU process sandboxed. It is the
+frames dropped (decoded in software, handed to the card in IOSurfaces), GPU process sandboxed. It is the
 only graphics card tried so far. What
 OpenGL 2.1 can't do: **WebGL 2** (pages that need it, such as current three.js, show
 nothing) and hardware video decoding. Software mode (`CHROMIUM_SNOW_GPU=0`, or the

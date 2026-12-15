@@ -16,6 +16,19 @@ MAX_FRAGMENT_UNIFORM_VECTORS(0)"). The final clamp
     vectors = min(1024, vectors); components = min(vectors * 4, components)
 is rewritten as  vectors = min(1024, components / 4); components = min(vectors * 4, components),
 where components is the value read from the driver (still in %esi).
+
+ANGLE's desktop-GL format table (formatutilsgl.cpp) requires "GL_ARB_texture_rg ARB_texture_float"
+for GL_R16F and GL_RG16F below OpenGL 3.0: the second name lacks its "GL_" prefix, so it never
+matches and both formats count as unsupported. Since ANGLE exposes OES_texture_half_float, its
+DetermineRGTextureSupport then also wants R16F/RG16F and GL_EXT_texture_rg is not exposed, although
+10.6's drivers have GL_ARB_texture_rg. Without EXT_texture_rg Chromium has no format for the UV
+plane of an NV12 video frame (GLFormatCaps gives GL_ZERO for RG8), Skia refuses the promise image
+("Failed to create the yuv promise sk image") and IOSurface video frames are black. The compiler
+inlined the 35-byte std::string: two 16-byte loads from the string plus "loat" as an immediate at
+offset 31, in two places (R16F, RG16F). Both become "GL_ARB_texture_rg GL_ARB_texture_rg": the
+float requirement is dropped. For GL_EXT_texture_rg that is harmless (ANGLE only asks about
+R16F/RG16F once RGBA16F, i.e. GL_ARB_texture_float, works); a driver with texture_rg but without
+texture_float would now advertise R16F/RG16F textures it can't make (the Radeon has both).
 usage: fix_angle_cgl.py <libGLESv2.dylib> [--dry]"""
 import struct, sys
 from macho import MachO, read_file
@@ -38,11 +51,45 @@ CAPS_NEW = bytes.fromhex('89f0' 'c1f802' '39c8' '0f4cc8' '41898c244c020000'   # 
                          'c1e102' '39ce' '0f4cce' '41898c24c0010000' '0f1f440000' '90')
 assert len(CAPS_OLD) == len(CAPS_NEW) == 40
 
+RG_OLD = b'GL_ARB_texture_rg ARB_texture_float\0'
+RG_NEW = b'GL_ARB_texture_rg GL_ARB_texture_rg\0'
+assert len(RG_OLD) == len(RG_NEW) == 36
+
+def fix_rg(path, dry=False):
+    """GL_EXT_texture_rg on OpenGL 2.1 (see above) -> 'patched', 'already' or None"""
+    m = MachO(path); r = text_range(m)
+    if not r: return None
+    lo, hi, addr = r
+    d = bytearray(read_file(path))
+    for state, s in (('patched', RG_OLD), ('already', RG_NEW)):
+        i = d.find(s)
+        if i < 0: continue
+        # __cstring is in __TEXT, so file offsets and addresses differ by the same amount as in __text
+        va = i - lo + addr
+        tail_old, tail_new = RG_OLD[31:35], RG_NEW[31:35]
+        sites = []
+        for k in range(lo, hi - 7):
+            if d[k] == 0x48 and d[k+1] == 0x8d and (d[k+2] & 0xc7) == 0x05 and \
+               (k + 7 - lo + addr) + struct.unpack('<i', bytes(d[k+3:k+7]))[0] == va:
+                # movl $imm32,0x1f(%rax) storing the last four characters, shortly after
+                j = d.find(b'\xc7\x40\x1f' + (tail_old if state == 'patched' else tail_new), k, k + 0x60)
+                if j < 0: return None
+                sites.append(j + 3)
+        if len(sites) != 2: return None
+        if state == 'patched' and not dry:
+            d[i:i+len(RG_NEW)] = RG_NEW
+            for j in sites: d[j:j+4] = tail_new
+            open(path, 'wb').write(d)
+        return state
+    return None
+
 def fix(path, dry=False):
     """-> list of what was (or already is) patched; empty if nothing matched"""
     out = []
     a = fix_profile(path, dry)
     if a: out.append('no 3.2 Core profile request (%s)' % ('already' if all('already' in x for x in a) else 'patched'))
+    rg = fix_rg(path, dry)
+    if rg: out.append('GL_EXT_texture_rg (R16F/RG16F requirement typo) (%s)' % rg)
     m = MachO(path); r = text_range(m); syms = symbols(m, [CAPS])
     if r and CAPS in syms:
         d = bytearray(read_file(path)); fo = r[0] + (syms[CAPS] - r[2])

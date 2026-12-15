@@ -111,14 +111,15 @@ LOG="$HOME/Library/Logs/ChromiumSnow.log"
 echo "=== $(date) ===" >> "$LOG"
 # (Chromium Legacy adds the software switches itself below 10.10; fix_availability.py turns
 # that off so that the choice is made here.)
-# GPU: --ignore-gpu-blocklist because Chromium's list knows nothing this old;
-# --disable-gpu-memory-buffer-video-frames because video frames in IOSurfaces come out black
-# on OpenGL 2.1 (they are uploaded as ordinary textures instead).
+# GPU: --ignore-gpu-blocklist because Chromium's list knows nothing this old. Decoded video
+# frames go to the card in IOSurfaces (NV12), which needs GL_ARB_texture_rg; if video is black
+# on a card whose driver lacks it, add --disable-gpu-memory-buffer-video-frames to
+# CHROMIUM_SNOW_FLAGS.
 SOFT="--disable-gpu --disable-gpu-compositing --use-gl=angle --use-angle=swiftshader-webgl"
-GPU="--use-gl=angle --use-angle=gl --ignore-gpu-blocklist --disable-gpu-memory-buffer-video-frames"
+GPU="--use-gl=angle --use-angle=gl --ignore-gpu-blocklist"
 [ "$(defaults read org.chromium.Chromium SnowGPU 2>/dev/null)" = 0 ] && GPU="$SOFT"
 [ "$CHROMIUM_SNOW_GPU" = 0 ] && GPU="$SOFT"
-[ "$CHROMIUM_SNOW_GPU" = 1 ] && GPU="--use-gl=angle --use-angle=gl --ignore-gpu-blocklist --disable-gpu-memory-buffer-video-frames"
+[ "$CHROMIUM_SNOW_GPU" = 1 ] && GPU="--use-gl=angle --use-angle=gl --ignore-gpu-blocklist"
 # YouTube in H.264 rather than VP9/AV1 (much cheaper without hardware decoding);
 # CHROMIUM_SNOW_YT_VP9=1 turns this off.
 EXT="--load-extension=$DIR/../Resources/snow-youtube-h264"

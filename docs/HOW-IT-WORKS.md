@@ -62,7 +62,7 @@ stored encrypted (`v10`).
 
 ### GPU
 
-Five things stood between Chromium and the graphics card on 10.6. All were found on the
+Six things stood between Chromium and the graphics card on 10.6. All were found on the
 MacBook Pro by starting a second instance with `--remote-debugging-port` and reading
 `SystemInfo.getInfo` (the data behind chrome://gpu) over the DevTools protocol.
 
@@ -86,9 +86,27 @@ MacBook Pro by starting a second instance with `--remote-debugging-port` and rea
    Chromium has that path for when the remote API is missing: `ui::RemoteLayerAPISupported()`
    is patched to return false, so each frame arrives as one IOSurface.
 
-Video frames in IOSurface-backed buffers came out black ("Failed to create the yuv promise
-sk image"); the launcher passes `--disable-gpu-memory-buffer-video-frames`, and frames are
-uploaded as ordinary textures.
+6. **Black video.** Chromium on the Mac hands each decoded frame to the GPU process as an NV12
+   IOSurface (`'420v'`, a Y plane and an interleaved UV plane), which Skia samples as an R8 and
+   an RG8 texture. 10.6's IOSurface and CGL are not the problem: a PyObjC test binds both planes
+   of a `'420v'` surface with `CGLTexImageIOSurface2D` on `GL_TEXTURE_RECTANGLE` as GL_RED and
+   GL_RG without error, and the Radeon's driver has `GL_ARB_texture_rg`. But ANGLE did not
+   expose `GL_EXT_texture_rg`: its desktop-GL format table requires
+   `"GL_ARB_texture_rg ARB_texture_float"` for R16F/RG16F below OpenGL 3.0 (the second name
+   lacks `GL_`, so it never matches), and `DetermineRGTextureSupport` insists on R16F/RG16F
+   once half-float textures are exposed. Without the extension Chromium's `GLFormatCaps` has
+   no format for the UV plane (`GL_ZERO`), `SkImages::PromiseTextureFromYUVA` returns null
+   ("Failed to create the yuv promise sk image") and the video quad is black.
+   `fix_angle_cgl.py` rewrites the requirement as `"GL_ARB_texture_rg GL_ARB_texture_rg"`
+   (the string is inlined: two 16-byte loads plus a 4-byte immediate, at two sites). With
+   that the launcher no longer passes `--disable-gpu-memory-buffer-video-frames`. A driver
+   without `GL_ARB_texture_rg` would still need that flag (none tried).
+   Measured on the MacBook Pro over 60 s (CPU seconds; other programs were running, so
+   expect noise): a local 720p30 H.264 file, GPU process 12.5 and 12.7 with IOSurface frames
+   against 14.6 and 14.6 with the flag, renderer 29–31 against 28, dropped frames 2–7 of
+   about 1810 either way; YouTube 720p24 H.264, GPU process 11.3 against 14.2 and 17.4,
+   2 dropped of 1550 against 1 and 23. So the GPU process does about 15–20% less work per
+   frame (no upload); the renderer, which now writes into the IOSurface, does a little more.
 
 ## 4. Testing
 
