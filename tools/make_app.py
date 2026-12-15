@@ -104,7 +104,7 @@ with open(launcher, 'w') as fh:
 # Environment knobs (export before launching, or set in CHROMIUM_SNOW_FLAGS):
 #  CHROMIUM_SNOW_FLAGS=--no-sandbox      run without the sandbox
 #  CHROMIUM_SNOW_FLAGS=--single-process  everything in one process (no fileports needed)
-#  SNOW_SANDBOX_AUDIO=1      sandbox the audio service too (breaks with some 10.6 audio drivers)
+#  SNOW_SANDBOX_AUDIO=0      run the audio service unsandboxed (if an audio driver needs it)
 #  SNOW_CLASSIC_TITLEBAR=1   keep the 10.6 title bar above the tab strip
 DIR="$(cd "$(dirname "$0")" && pwd)"
 LOG="$HOME/Library/Logs/ChromiumSnow.log"

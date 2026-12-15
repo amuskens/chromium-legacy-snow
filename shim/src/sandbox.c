@@ -22,7 +22,9 @@
  *  - 10.6 refuses subpath filters ending in "/" (Chromium allows metadata reads under "/");
  *    a prelude wraps subpath to trim the slash, with "/" itself as the regex ^/.
  *  - libsnow's own fileport emulation connects to /private/tmp/libsnow-fp-* sockets; that
- *    is allowed explicitly at the end of every profile. */
+ *    is allowed explicitly at the end of every profile, and sandbox_apply() starts the
+ *    process's own fileport server (binds its socket) before the profile takes effect.
+ *  - The audio profile gets audio_addendum, for the HAL plug-ins CoreAudio loads. */
 #include "snow.h"
 char *strstr(const char *, const char *);
 int snprintf(char *, size_t, const char *, ...);
@@ -95,22 +97,18 @@ static const char prelude[] =
   "          (else (libsnow-subpath p)))))\n";
 
 /* Audio service on 10.6: CoreAudio loads HAL plug-ins (third-party audio drivers) into the
-   process that uses it, and on 10.6 they still do 10.6-era things in there, e.g. the
-   Digidesign/Pro Tools driver calls GetCurrentProcess(), which checks in with LaunchServices
-   and the window server, and aborts the process if coreservicesd can't be reached. Chromium's audio profile is written for newer systems
-   where that no longer happens, so the 10.6 build adds what such drivers need. Applied
+   process that uses it. Some still do 10.6-era application things in there: the Digidesign
+   (Pro Tools) driver calls GetCurrentProcess() while CoreAudio initializes, which checks the
+   process in with LaunchServices; LaunchServices first asks securityd for the security
+   session and abort()s if it can't ("GetOurLSSessionIDInit() returned err #1"), then
+   registers with coreservicesd. Measured on 10.6.8 with that driver installed, from the
+   sandbox's denials, those two lookups are all it needs: the window server lookups it also
+   tries, a preferences write and a few sysctl name lookups are denied without harm. Applied
    only to the audio profile (it names com.apple.audio.coreaudiod). */
 static const char audio_addendum[] =
-  "\n; libsnow (Mac OS X 10.6): in-process CoreAudio HAL plug-ins\n"
-  "(allow mach-lookup (global-name \"com.apple.CoreServices.coreservicesd\")\n"
-  "                   (global-name \"com.apple.SecurityServer\")\n"
-  "                   (global-name \"com.apple.windowserver.session\")\n"
-  "                   (global-name \"com.apple.windowserver.active\"))\n"
-  "(allow file-read* (subpath \"/Library/Audio\") (subpath \"/Library/Preferences\")\n"
-  "                  (subpath (user-homedir-path \"/Library/Audio\"))\n"
-  "                  (subpath (user-homedir-path \"/Library/Preferences\"))\n"
-  "                  (regex #\"/com\\.apple\\.LaunchServices-[^/]*\\.csstore$\"))\n"
-  "(allow file-read-data (literal (user-homedir-path \"/Library/Application Support\")))\n";
+  "\n; libsnow (Mac OS X 10.6): in-process CoreAudio HAL plug-ins (LaunchServices check-in)\n"
+  "(allow mach-lookup (global-name \"com.apple.SecurityServer\")\n"
+  "                   (global-name \"com.apple.CoreServices.coreservicesd\"))\n";
 
 /* Remove every "(HEAD ...)" form (balanced, skipping strings/regex literals) from t. */
 static void strip_forms(char *t, const char *head) {
@@ -204,14 +202,11 @@ static size_t line_offset(const char *t, int line) {
 char *getenv(const char *);
 static sb_profile *compile_for_10_6(const char *src, void *params, char **err) {
   if (!load()) { if (err) *err = strdup("libsnow: no /usr/lib/libsandbox.1.dylib"); return NULL; }
-  /* Audio service: on 10.6 CoreAudio runs HAL plug-ins (third-party audio drivers) inside
-     the process, and they expect a full application environment (LaunchServices, window
-     server, preferences...). Chromium's audio profile can't accommodate that, so on 10.6 the
-     audio service runs unsandboxed unless SNOW_SANDBOX_AUDIO=1 (then the profile plus
-     audio_addendum is used, which works on machines without such drivers). */
+  /* SNOW_SANDBOX_AUDIO=0: run the audio service unsandboxed, in case some other audio
+     driver's HAL plug-in needs more than audio_addendum allows. */
   const char *sa = getenv("SNOW_SANDBOX_AUDIO");
-  if (strstr(src, "com.apple.audio.coreaudiod") && !(sa && *sa && *sa != '0')) {
-    slog("libsnow: sandbox: audio service runs unsandboxed on 10.6 (in-process CoreAudio HAL plug-ins)\n");
+  if (strstr(src, "com.apple.audio.coreaudiod") && sa && *sa == '0') {
+    slog("libsnow: sandbox: audio service unsandboxed (SNOW_SANDBOX_AUDIO=0)\n");
     char *e = NULL;
     sb_profile *p = r_compile("(version 1)\n(allow default)\n", params, &e);
     if (err) *err = e; else free(e);
@@ -308,8 +303,10 @@ EXPORT void sandbox_free_params(void *v) {
 EXPORT void *sandbox_compile_string(const char *src, void *params, char **err) {
   return compile_for_10_6(src, params, err);
 }
+void snow_fileport_prestart(void);
 EXPORT int sandbox_apply(void *p) {
   if (!load() || !p) return -1;
+  snow_fileport_prestart();   /* bind the fileport socket while /tmp is still writable */
   sb_profile q;
   memcpy(&q, p, 3 * sizeof(void *));   /* builtin, data, size */
   q.extra = NULL;

@@ -46,7 +46,7 @@ Chromium with the switches 10.6 needs and logs to `~/Library/Logs/ChromiumSnow.l
 |---------|--------|
 | `CHROMIUM_SNOW_FLAGS="--no-sandbox"` | run without the sandbox |
 | `CHROMIUM_SNOW_FLAGS="--single-process"` | everything in one process |
-| `SNOW_SANDBOX_AUDIO=1` | sandbox the audio service as well (see below) |
+| `SNOW_SANDBOX_AUDIO=0` | run the audio service unsandboxed (see below) |
 | `SNOW_CLASSIC_TITLEBAR=1` | keep the 10.6 title bar above the tab strip |
 | `CHROMIUM_SNOW_GPU=0`, or `defaults write org.chromium.Chromium SnowGPU -bool NO` | composite in software (see GPU below) |
 | `CHROMIUM_SNOW_YT_VP9=1` | don't ask YouTube for H.264 |
@@ -66,10 +66,12 @@ falls back to software by itself.
 profiles, compiled by 10.6's `libsandbox`. Where 10.6 lacks a filter or operation, libsnow
 substitutes one that matches nothing (stricter); where 10.6 can't filter POSIX shared memory
 by name or sockets by domain, the rule is allowed unfiltered, as Apple's 10.6 profiles do.
-Every substitution is logged (`libsnow: sandbox: ...`). The audio service runs unsandboxed:
-on 10.6 CoreAudio loads audio drivers' HAL plug-ins into that process and some (e.g.
-Digidesign's) need LaunchServices and the window server. Still experimental: don't rely on it
-for banking or anything sensitive.
+Every substitution is logged (`libsnow: sandbox: ...`). The audio service is sandboxed too.
+On 10.6 CoreAudio loads audio drivers' HAL plug-ins into that process, and some check in with
+LaunchServices there (Digidesign's driver aborts the process if it can't), so its profile
+also lets it reach securityd and coreservicesd; window server access stays denied. If another
+driver needs more, `SNOW_SANDBOX_AUDIO=0` runs the audio service unsandboxed. Still
+experimental: don't rely on it for banking or anything sensitive.
 
 **Saved passwords.** Passwords and cookies are encrypted with a key Chromium keeps in your
 login keychain as "Chromium Safe Storage". Because the app is unsigned, 10.6 may ask once
@@ -91,7 +93,6 @@ app, checks every import resolves on 10.6, and writes `out/Chromium-Snow-<versio
 
 - GPU mode has WebGL 1 only, and has been tried on one graphics card (Radeon HD 6750M).
 - No hardware video decoding.
-- The audio service is not sandboxed (see above).
 - Drag-and-drop of tabs/links (`NSDraggingSession` is 10.7) does nothing.
 - Full-screen mode (10.7) does nothing.
 
