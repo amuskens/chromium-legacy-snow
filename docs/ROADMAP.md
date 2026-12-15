@@ -13,12 +13,13 @@
 - Saved passwords: binaries left unsigned so the keychain accepts Chromium's Safe Storage key
 - Chromium 127 (Chromium Legacy build 1303823, the newest): `./build.sh ... 127`; every patch
   site found by symbol + pattern, per-build data in `tools/builds.py`
+- Video frames in IOSurfaces (no extra upload): ANGLE exposes GL_EXT_texture_rg on OpenGL 2.1
 
 ## Next
 1. **GPU on other cards.** Only the Radeon HD 6750M has been tried: Intel HD 3000 (the same
    MacBook Pro on its integrated card), GeForce 9400M/320M, GMA X3100. Video frames in
-   IOSurfaces (`--disable-gpu-memory-buffer-video-frames` avoids them) come out black:
-   find out why, it would save a copy per frame.
+   IOSurfaces need `GL_ARB_texture_rg` (see HOW-IT-WORKS, GPU 6): check each driver has it,
+   or pass `--disable-gpu-memory-buffer-video-frames` where it doesn't.
 2. **Audio drivers.** The audio sandbox was tested with the Digidesign driver installed but no
    Digidesign hardware attached; check with an Mbox connected and with other drivers' HAL
    plug-ins (`SNOW_SANDBOX_AUDIO=0` is the fallback).
