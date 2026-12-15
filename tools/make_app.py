@@ -5,6 +5,7 @@ import os, sys, json, glob, shutil, struct, plistlib, tarfile, stat
 from macho import MachO
 from patch_macho import patch
 from fix_gs_tsd import fix as fix_gs
+from fix_availability import fix as fix_avail
 
 src, outdir, libsnow, sl, gapj = sys.argv[1:6]
 app = os.path.join(outdir, 'Chromium.app')
@@ -24,7 +25,13 @@ for f in glob.glob(sl + '/*'):
     except Exception: pass
 
 redirect = {g['sym'] for g in json.load(open(gapj)) if g['kind'] == 'HARD'}
-redirect.update({'_posix_spawnattr_setflags', '_syscall', '_mach_error_string', '_fileport_makeport', '_fileport_makefd'})
+redirect.update({'_posix_spawnattr_setflags', '_syscall', '_mach_error_string', '_fileport_makeport', '_fileport_makefd',
+                 # 10.6 CoreAudio answers 'who?' for global-scope stream lists; libsnow fixes it
+                 '_AudioObjectGetPropertyData', '_AudioObjectGetPropertyDataSize', '_AudioObjectHasProperty',
+                 # 10.6 libsandbox: compile with 10.6 substitutions, 4-field profile for apply
+                 '_sandbox_compile_string', '_sandbox_apply',
+                 # 10.6 sandbox_set_param overruns its array (realloc in bytes, not pointers)
+                 '_sandbox_create_params', '_sandbox_set_param', '_sandbox_free_params'})
 
 fw = os.path.realpath(os.path.join(C, 'Frameworks', 'Chromium Framework.framework', 'Versions', 'Current'))
 snow_dst = os.path.join(fw, 'Libraries', 'libsnow.dylib')
@@ -46,6 +53,8 @@ for p in sorted(machos):
         print('%-28s SKIPPED: %s' % (os.path.basename(p)[:28], e))
     n = len(fix_gs(p))
     if n: print('%-28s fixed %d inlined %%gs TSD reads for 10.6' % (os.path.basename(p)[:28], n))
+    for name in fix_avail(p):
+        print('%-28s @available(10.10) -> true in %s' % (os.path.basename(p)[:28], name[:60]))
 
 # Info.plists: allow 10.6
 for pl in [os.path.join(C, 'Info.plist')] + glob.glob(os.path.join(fw, 'Helpers', '*.app', 'Contents', 'Info.plist')) \
@@ -65,14 +74,18 @@ with open(launcher, 'w') as fh:
     fh.write('''#!/bin/sh
 # Chromium for Mac OS X 10.6 (chromium-legacy-snow). Starts the real browser with the flags
 # Snow Leopard needs and logs to ~/Library/Logs/ChromiumSnow.log.
-#  --no-sandbox   10.6 can't load Chromium's sandbox profiles
 #  --disable-gpu  10.6 only offers OpenGL 2.1; software compositing for now
-#  --single-process  10.6's kernel has no fileports, which Mojo needs to pass files between
-#                    processes; libsnow emulates them inside one process
+# Multi-process and sandboxed: libsnow emulates the fileports Mojo uses to pass files between
+# processes and adapts Chromium's Seatbelt profiles to 10.6's sandbox compiler.
+# Environment knobs (export before launching, or set in CHROMIUM_SNOW_FLAGS):
+#  CHROMIUM_SNOW_FLAGS=--no-sandbox      run without the sandbox
+#  CHROMIUM_SNOW_FLAGS=--single-process  everything in one process (no fileports needed)
+#  SNOW_SANDBOX_AUDIO=1      sandbox the audio service too (breaks with some 10.6 audio drivers)
+#  SNOW_CLASSIC_TITLEBAR=1   keep the 10.6 title bar above the tab strip
 DIR="$(cd "$(dirname "$0")" && pwd)"
 LOG="$HOME/Library/Logs/ChromiumSnow.log"
 echo "=== $(date) ===" >> "$LOG"
-exec "$DIR/Chromium" --single-process --no-sandbox --disable-gpu --enable-logging=stderr --v=0 $CHROMIUM_SNOW_FLAGS "$@" >> "$LOG" 2>&1
+exec "$DIR/Chromium" --disable-gpu --enable-logging=stderr --v=0 $CHROMIUM_SNOW_FLAGS "$@" >> "$LOG" 2>&1
 ''')
 os.chmod(launcher, 0o755)
 print('app ready:', app)

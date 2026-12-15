@@ -131,15 +131,18 @@ EXPORT OSStatus CMBlockBufferReplaceDataBytes(void) { return CMERR; }
 EXPORT int64_t CMClockConvertHostTimeToSystemUnits(CMTime t) { (void)t; return 0; }
 EXPORT CFDictionaryRef CMCopyDictionaryOfAttachments(void) { return NULL; }
 EXPORT CFTypeRef CMFormatDescriptionGetExtension(void) { return NULL; }
-EXPORT uint32_t CMFormatDescriptionGetMediaSubType(void) { return 0; }
+int snow_desc_info(void *d, int32_t *w, int32_t *h, uint32_t *fourcc);
+void *snow_sb_image(void *sb); void *snow_sb_desc(void *sb);
+EXPORT uint32_t CMFormatDescriptionGetMediaSubType(void *d) { uint32_t f = 0; snow_desc_info(d, NULL, NULL, &f); return f; }
 EXPORT OSStatus CMSampleBufferCreate(void) { return CMERR; }
 EXPORT OSStatus CMSampleBufferCreateForImageBuffer(void) { return CMERR; }
 EXPORT OSStatus CMSampleBufferCreateReady(void) { return CMERR; }
 EXPORT void *CMSampleBufferGetDataBuffer(void) { return NULL; }
-EXPORT void *CMSampleBufferGetFormatDescription(void) { return NULL; }
-EXPORT void *CMSampleBufferGetImageBuffer(void) { return NULL; }
-EXPORT CFIndex CMSampleBufferGetNumSamples(void) { return 0; }
-EXPORT CMTime CMSampleBufferGetPresentationTimeStamp(void *sb) { (void)sb; return kCMTimeInvalid; }
+EXPORT void *CMSampleBufferGetFormatDescription(void *sb) { return snow_sb_desc(sb); }
+EXPORT void *CMSampleBufferGetImageBuffer(void *sb) { return snow_sb_image(sb); }
+EXPORT CFIndex CMSampleBufferGetNumSamples(void *sb) { return snow_sb_image(sb) ? 1 : 0; }
+int snow_sb_pts(void *sb, void *out);
+EXPORT CMTime CMSampleBufferGetPresentationTimeStamp(void *sb) { CMTime t = kCMTimeInvalid; snow_sb_pts(sb, &t); return t; }
 EXPORT CFArrayRef CMSampleBufferGetSampleAttachmentsArray(void) { return NULL; }
 EXPORT double CMTimeGetSeconds(CMTime t) { return t.timescale ? (double)t.value / t.timescale : 0.0; }
 EXPORT CMTime CMTimeMake(int64_t value, int32_t timescale) {
@@ -154,6 +157,6 @@ EXPORT CGRect CMVideoFormatDescriptionGetCleanAperture(void *d, Boolean b) {
   (void)d; (void)b; CGRect r = {{0, 0}, {0, 0}}; return r;
 }
 typedef struct { int32_t width, height; } CMVideoDimensions;
-EXPORT CMVideoDimensions CMVideoFormatDescriptionGetDimensions(void *d) { (void)d; CMVideoDimensions z = {0, 0}; return z; }
+EXPORT CMVideoDimensions CMVideoFormatDescriptionGetDimensions(void *d) { CMVideoDimensions z = {0, 0}; snow_desc_info(d, &z.width, &z.height, NULL); return z; }
 EXPORT OSStatus CMVideoFormatDescriptionGetH264ParameterSetAtIndex(void) { return CMERR; }
 EXPORT OSStatus CMVideoFormatDescriptionGetHEVCParameterSetAtIndex(void) { return CMERR; }

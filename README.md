@@ -3,7 +3,9 @@
 Chromium 124 on **Mac OS X 10.6.8 Snow Leopard** (Intel, 64-bit).
 
 It runs. On a 2011 MacBook Pro with 10.6.8 it starts, browses HTTPS sites (Wikipedia,
-Hacker News, andersmuskens.art) and renders modern pages, fonts and images.
+Hacker News, andersmuskens.art) and renders modern pages, fonts and images. It runs
+multi-process with Chromium's sandbox, the tab strip sits in the title bar with the traffic
+lights as on current macOS, and the FaceTime camera and the microphone work in web pages.
 
 ## How
 
@@ -14,14 +16,17 @@ release for 10.7 Lion and makes its binaries load on 10.6:
    the ARC runtime (including zeroing `__weak`), libc calls such as `strnlen` and
    `arc4random_buf`, CoreText `CTFontDrawGlyphs`, Security and LaunchServices calls, stand-ins
    for CoreMedia/AVFoundation, Lion-era Objective-C methods (backing scale, scroll phases,
-   window/screen conversion…), `syscall()` emulation for per-thread `chdir`, and in-process
-   fileports.
+   window/screen conversion…), `syscall()` emulation for per-thread `chdir`, cross-process
+   fileports, camera capture on QTKit, a CoreAudio fix, the 10.10-style integrated title bar,
+   and Chromium's Seatbelt sandbox on 10.6's `libsandbox`.
 2. **`tools/patch_macho.py`** rewrites each binary's bind tables so the missing symbols resolve
    in `libsnow`, points the CoreMedia/AVFoundation links at it, and lowers version
    requirements 10.6 can't meet.
 3. **`tools/fix_gs_tsd.py`** fixes Chromium's inlined thread-specific-data reads
    (`%gs:0x0` on 10.7+ is `%gs:0x60` on 10.6).
-4. **`tools/make_app.py`** assembles the app, sets `LSMinimumSystemVersion` to 10.6 and adds a
+4. **`tools/fix_availability.py`** turns one `@available(macOS 10.10)` check into "true", so
+   the tab strip leaves room for the traffic lights.
+5. **`tools/make_app.py`** assembles the app, sets `LSMinimumSystemVersion` to 10.6 and adds a
    launcher with the flags 10.6 needs.
 
 See `docs/HOW-IT-WORKS.md` for detail and `docs/gap-report.txt` for the measured gap.
@@ -29,18 +34,24 @@ See `docs/HOW-IT-WORKS.md` for detail and `docs/gap-report.txt` for the measured
 ## Running
 
 Unpack `Chromium-Snow-124.0.6367.207.1.tar.gz` and open `Chromium.app`. The launcher starts
-Chromium with:
+Chromium with `--disable-gpu` (10.6 only has OpenGL 2.1; pages are composited in software)
+and logs to `~/Library/Logs/ChromiumSnow.log`.
 
-| Flag | Why |
-|------|-----|
-| `--single-process` | 10.6's kernel has no fileports, which Mojo uses to pass files between processes. `libsnow` emulates them within one process. |
-| `--no-sandbox` | 10.6 can't load Chromium's sandbox profiles. |
-| `--disable-gpu` | 10.6 only has OpenGL 2.1; pages are composited in software. |
+| Setting | Effect |
+|---------|--------|
+| `CHROMIUM_SNOW_FLAGS="--no-sandbox"` | run without the sandbox |
+| `CHROMIUM_SNOW_FLAGS="--single-process"` | everything in one process |
+| `SNOW_SANDBOX_AUDIO=1` | sandbox the audio service as well (see below) |
+| `SNOW_CLASSIC_TITLEBAR=1` | keep the 10.6 title bar above the tab strip |
 
-Logs go to `~/Library/Logs/ChromiumSnow.log`. Extra flags: set `CHROMIUM_SNOW_FLAGS`.
-
-**This is an experimental build: no sandbox, no site isolation, everything in one process.
-Don't use it for banking or anything sensitive.**
+**Sandbox on 10.6.** Renderers, GPU, network and utility processes run under Chromium's own
+profiles, compiled by 10.6's `libsandbox`. Where 10.6 lacks a filter or operation, libsnow
+substitutes one that matches nothing (stricter); where 10.6 can't filter POSIX shared memory
+by name or sockets by domain, the rule is allowed unfiltered, as Apple's 10.6 profiles do.
+Every substitution is logged (`libsnow: sandbox: ...`). The audio service runs unsandboxed:
+on 10.6 CoreAudio loads audio drivers' HAL plug-ins into that process and some (e.g.
+Digidesign's) need LaunchServices and the window server. Still experimental: don't rely on it
+for banking or anything sensitive.
 
 ## Building
 
@@ -56,8 +67,8 @@ app, checks every import resolves on 10.6, and writes `out/Chromium-Snow-<versio
 
 ## Known issues
 
-- Single process only (see above). A crash in any tab takes the browser down.
-- No sandbox; no GPU acceleration; no camera/microphone capture; no hardware video decoding.
+- No GPU acceleration; no hardware video decoding.
+- The audio service is not sandboxed (see above).
 - Drag-and-drop of tabs/links (`NSDraggingSession` is 10.7) does nothing.
 - Full-screen mode (10.7) does nothing.
 - "Encryption is not available" for saved passwords (keychain access to investigate).

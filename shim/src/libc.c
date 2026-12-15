@@ -103,8 +103,7 @@ EXPORT void *dispatch_data_create(const void *buf, size_t size, void *queue, voi
   return NULL;
 }
 
-/* Sandbox: 10.6 has no sandbox extensions and no parameterised profiles that Chromium understands.
-   Run Chromium with --no-sandbox; these make that explicit instead of failing silently. */
+/* Sandbox extensions don't exist on 10.6 (profiles: see sandbox.c). */
 EXPORT const char *const APP_SANDBOX_READ = "com.apple.app-sandbox.read";
 EXPORT const char *const APP_SANDBOX_READ_WRITE = "com.apple.app-sandbox.read-write";
 EXPORT char *sandbox_extension_issue_file(const char *ext, const char *path, uint32_t flags) {
@@ -112,11 +111,7 @@ EXPORT char *sandbox_extension_issue_file(const char *ext, const char *path, uin
 }
 EXPORT int64_t sandbox_extension_consume(const char *token) { (void)token; return -1; }
 EXPORT int sandbox_extension_release(int64_t h) { (void)h; return 0; }
-EXPORT int sandbox_init_with_parameters(const char *profile, uint64_t flags, const char *const params[], char **errorbuf) {
-  (void)profile; (void)flags; (void)params;
-  if (errorbuf) *errorbuf = strdup("libsnow: sandbox profiles are not supported on Mac OS X 10.6; use --no-sandbox");
-  return -1;
-}
+/* sandbox_init_with_parameters, sandbox_compile_string, sandbox_apply: see sandbox.c */
 
 /* CoreFoundation 10.7 hyphenation */
 EXPORT Boolean CFStringIsHyphenationAvailableForLocale(CFLocaleRef l) { (void)l; return 0; }
@@ -187,74 +182,3 @@ EXPORT const char *mach_error_string(int kr) {
   return s ? s : "(unknown mach error)";
 }
 
-/* ---- fileports ----
-   10.6's libSystem has fileport_makeport/fileport_makefd, but the 10.6 kernel answers ENOSYS
-   (fileports arrived in 10.7). Mojo wraps every file descriptor it sends in a fileport.
-   In-process emulation: a fileport is a Mach port we allocate, and we keep a dup() of the fd
-   keyed by the port name. fileport_makefd() returns a new dup(). This covers a browser running
-   with --single-process; a port from another task is not in our table (-> ENOSYS). */
-typedef unsigned int mach_port_t;
-typedef int kern_return_t;
-extern mach_port_t mach_task_self_;
-kern_return_t mach_port_allocate(mach_port_t, int, mach_port_t *);
-kern_return_t mach_port_insert_right(mach_port_t, mach_port_t, mach_port_t, int);
-kern_return_t mach_port_mod_refs(mach_port_t, mach_port_t, int, int);
-kern_return_t mach_port_get_attributes(mach_port_t, mach_port_t, int, int *, unsigned int *);
-int fcntl(int, int, ...);
-#define MACH_PORT_RIGHT_RECEIVE 1
-#define MACH_MSG_TYPE_MAKE_SEND 20
-#define MACH_PORT_RECEIVE_STATUS 2
-struct fport { mach_port_t name; int fd; };
-static struct fport *fports; static size_t nfports, capfports;
-static pthread_mutex_t fport_lock = PTHREAD_MUTEX_INITIALIZER;
-
-static int port_has_senders(mach_port_t name) {
-  int st[10] = {0}; unsigned int cnt = 10;
-  if (mach_port_get_attributes(mach_task_self_, name, MACH_PORT_RECEIVE_STATUS, st, &cnt)) return 0;
-  return st[6] != 0;   /* mps_srights: send rights exist anywhere, including in transit */
-}
-
-static void fport_collect(void) {   /* caller holds fport_lock */
-  for (size_t i = 0; i < nfports;) {
-    if (!port_has_senders(fports[i].name)) {
-      close(fports[i].fd);
-      mach_port_mod_refs(mach_task_self_, fports[i].name, MACH_PORT_RIGHT_RECEIVE, -1);
-      fports[i] = fports[--nfports];
-    } else i++;
-  }
-}
-
-EXPORT int fileport_makeport(int fd, mach_port_t *port) {
-  int copy = fcntl(fd, 0 /* F_DUPFD */, 0);
-  if (copy < 0) return -1;
-  fcntl(copy, 2 /* F_SETFD */, 1 /* FD_CLOEXEC */);
-  mach_port_t name = 0;
-  if (mach_port_allocate(mach_task_self_, MACH_PORT_RIGHT_RECEIVE, &name) ||
-      mach_port_insert_right(mach_task_self_, name, name, MACH_MSG_TYPE_MAKE_SEND)) {
-    close(copy); *__error() = 12 /* ENOMEM */; return -1;
-  }
-  pthread_mutex_lock(&fport_lock);
-  fport_collect();
-  if (nfports == capfports) {
-    capfports = capfports ? capfports * 2 : 64;
-    fports = realloc(fports, capfports * sizeof *fports);
-  }
-  fports[nfports++] = (struct fport){name, copy};
-  pthread_mutex_unlock(&fport_lock);
-  *port = name;
-  return 0;
-}
-
-EXPORT int fileport_makefd(mach_port_t port) {
-  int r = -1;
-  pthread_mutex_lock(&fport_lock);
-  for (size_t i = 0; i < nfports; i++)
-    if (fports[i].name == port) { r = fcntl(fports[i].fd, 0 /* F_DUPFD */, 0); break; }
-  pthread_mutex_unlock(&fport_lock);
-  if (r < 0) {
-    static const char msg[] = "libsnow: fileport_makefd: port not from this process (run with --single-process)\n";
-    write(2, msg, sizeof msg - 1);
-    *__error() = 78 /* ENOSYS */;
-  }
-  return r;
-}

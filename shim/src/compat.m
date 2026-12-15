@@ -16,14 +16,10 @@ __attribute__((objc_root_class)) @interface SnowDecl { Class isa; } @end
 STUB(NSPopover, NSResponder)
 STUB(NSDraggingItem, NSObject)
 STUB(CIDetector, NSObject)
-STUB(AVCaptureDevice, NSObject)
 STUB(AVCaptureDeviceDiscoverySession, NSObject)
-STUB(AVCaptureDeviceInput, NSObject)
 STUB(AVCapturePhotoOutput, NSObject)
 STUB(AVCapturePhotoSettings, NSObject)
-STUB(AVCaptureSession, NSObject)
 STUB(AVCaptureStillImageOutput, NSObject)
-STUB(AVCaptureVideoDataOutput, NSObject)
 STUB(AVSampleBufferDisplayLayer, NSObject)
 
 /* ---- string constants ---- */
@@ -77,9 +73,17 @@ static id_t stub_sig(id_t self, SEL_t cmd, SEL_t s) {
   const char *t = m ? method_getTypeEncoding(m) : "@@:";
   return MSG(id_t, id_t, SEL_t, const char *)((id_t)CLS("NSMethodSignature"), SEL("signatureWithObjCTypes:"), t);
 }
+extern const char *sel_getName(SEL_t);
+extern const char *class_getName(Class_t);
+int snprintf(char *, size_t, const char *, ...);
 static void stub_fwd(id_t self, SEL_t cmd, id_t inv) {
-  (void)self; (void)cmd;
+  (void)cmd;
   static uint8_t zero[64];
+  SEL_t s = MSG(SEL_t, id_t, SEL_t)(inv, SEL("selector"));
+  char buf[256];
+  int n = snprintf(buf, sizeof buf, "libsnow: [%s %s] not implemented on 10.6, returning 0\n",
+                   class_getName(object_getClass(self)), sel_getName(s));
+  if (n > 0) write(2, buf, (size_t)n);
   MSG(void, id_t, SEL_t, void *)(inv, SEL("setReturnValue:"), zero);
 }
 static void snow_make_inert(const char *name) {
@@ -265,7 +269,7 @@ __attribute__((constructor)) static void snow_objc_init(void) {
   const char *inert[] = {"NSPopover", "NSDraggingItem", "CIDetector", "AVCaptureDevice",
     "AVCaptureDeviceDiscoverySession", "AVCaptureDeviceInput", "AVCapturePhotoOutput",
     "AVCapturePhotoSettings", "AVCaptureSession", "AVCaptureStillImageOutput",
-    "AVCaptureVideoDataOutput", "AVSampleBufferDisplayLayer"};
+    "AVCaptureVideoDataOutput", "AVSampleBufferDisplayLayer", "AVCaptureConnection"};
   for (unsigned i = 0; i < sizeof inert / sizeof *inert; i++) snow_make_inert(inert[i]);
 
   /* HiDPI: 10.6 is always 1x */
@@ -319,6 +323,11 @@ __attribute__((constructor)) static void snow_objc_init(void) {
   add("NSCursor", 1, "IBeamCursorForVerticalLayout", ibeam, "@@:");
   add("NSSpellChecker", 0, "dismissCorrectionIndicatorForView:", nop1, "v@:@");
   add("NSSpellChecker", 0, "preventsAutocorrectionBeforeString:language:", no, "c@:@@");
+  const char *spell[] = {"isAutomaticTextReplacementEnabled", "isAutomaticSpellingCorrectionEnabled",
+    "isAutomaticQuoteSubstitutionEnabled", "isAutomaticDashSubstitutionEnabled",
+    "isAutomaticCapitalizationEnabled", "isAutomaticPeriodSubstitutionEnabled",
+    "isAutomaticTextCompletionEnabled"};
+  for (unsigned i = 0; i < sizeof spell / sizeof *spell; i++) add("NSSpellChecker", 1, spell[i], no, "c@:");
   add("NSAnimationContext", 1, "runAnimationGroup:completionHandler:", anim_group, "v@:@?@?");
   add("NSColor", 1, "colorWithSRGBRed:green:blue:alpha:", srgb, "@@:dddd");
   /* Foundation */
