@@ -1,0 +1,9 @@
+# Chromium Legacy release (downloaded by build.sh) and build output
+vendor/
+out/
+shim/build/
+# Apple's Mac OS X 10.6 binaries: needed to build, never committed
+sl-libs/
+__pycache__/
+._*
+.DS_Store

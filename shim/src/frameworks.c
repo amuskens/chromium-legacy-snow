@@ -1,0 +1,159 @@
+/* libsnow: C functions from CoreText, Security, LaunchServices and CoreMedia that 10.6 lacks. */
+#include "snow.h"
+
+/* ---------------- CoreText ---------------- */
+/* 10.7. Skia draws every glyph through this. Same result via CGContextShowGlyphsAtPositions. */
+EXPORT void CTFontDrawGlyphs(CTFontRef font, const CGGlyph glyphs[], const CGPoint positions[],
+                             size_t count, CGContextRef ctx) {
+  if (!font || !ctx || !count) return;
+  CGFontRef cg = CTFontCopyGraphicsFont(font, NULL);
+  if (!cg) return;
+  CGContextSaveGState(ctx);
+  CGContextSetFont(ctx, cg);
+  CGContextSetFontSize(ctx, CTFontGetSize(font));
+  CGContextSetTextMatrix(ctx, CTFontGetMatrix(font));
+  CGContextShowGlyphsAtPositions(ctx, glyphs, positions, count);
+  CGContextRestoreGState(ctx);
+  CGFontRelease(cg);
+}
+
+/* 10.7. Used for web fonts. */
+EXPORT CTFontDescriptorRef CTFontManagerCreateFontDescriptorFromData(CFDataRef data) {
+  if (!data) return NULL;
+  CGDataProviderRef dp = CGDataProviderCreateWithCFData(data);
+  if (!dp) return NULL;
+  CGFontRef cg = CGFontCreateWithDataProvider(dp);
+  CGDataProviderRelease(dp);
+  if (!cg) return NULL;
+  CTFontRef f = CTFontCreateWithGraphicsFont(cg, 0, NULL, NULL);
+  CGFontRelease(cg);
+  if (!f) return NULL;
+  CTFontDescriptorRef d = CTFontCopyFontDescriptor(f);
+  CFRelease(f);
+  return d;
+}
+
+/* 10.7: all descriptors in a collection whose family name matches. */
+EXPORT CFArrayRef CTFontCollectionCreateMatchingFontDescriptorsForFamily(CTFontCollectionRef coll,
+                                                                       CFStringRef family, CFDictionaryRef opts) {
+  (void)opts;
+  CFArrayRef all = CTFontCollectionCreateMatchingFontDescriptors(coll);
+  if (!all) return NULL;
+  CFMutableArrayRef out = CFArrayCreateMutable(NULL, 0, &kCFTypeArrayCallBacks);
+  for (CFIndex i = 0, n = CFArrayGetCount(all); i < n; i++) {
+    CTFontDescriptorRef d = CFArrayGetValueAtIndex(all, i);
+    CFTypeRef fam = CTFontDescriptorCopyAttribute(d, kCTFontFamilyNameAttribute);
+    if (fam) {
+      if (CFEqual(fam, family)) CFArrayAppendValue(out, d);
+      CFRelease(fam);
+    }
+  }
+  CFRelease(all);
+  if (CFArrayGetCount(out) == 0) { CFRelease(out); return NULL; }
+  return out;
+}
+
+EXPORT Boolean CTFontDescriptorIsSystemUIFont(CTFontDescriptorRef d) { (void)d; return 0; }
+
+/* ---------------- Security ---------------- */
+typedef struct { uint16_t version, flags; } CSSM_ACL_KEYCHAIN_PROMPT_SELECTOR;
+OSStatus SecACLCopySimpleContents(const void *acl, CFArrayRef *apps, CFStringRef *desc,
+                                  CSSM_ACL_KEYCHAIN_PROMPT_SELECTOR *prompt);
+OSStatus SecACLSetSimpleContents(const void *acl, CFArrayRef apps, CFStringRef desc,
+                                 const CSSM_ACL_KEYCHAIN_PROMPT_SELECTOR *prompt);
+
+EXPORT OSStatus SecACLCopyContents(const void *acl, CFArrayRef *apps, CFStringRef *desc, uint16_t *prompt) {
+  CSSM_ACL_KEYCHAIN_PROMPT_SELECTOR sel = {0, 0};
+  OSStatus r = SecACLCopySimpleContents(acl, apps, desc, &sel);
+  if (prompt) *prompt = sel.flags;
+  return r;
+}
+EXPORT OSStatus SecACLSetContents(const void *acl, CFArrayRef apps, CFStringRef desc, uint16_t prompt) {
+  CSSM_ACL_KEYCHAIN_PROMPT_SELECTOR sel = {1 /* CSSM_ACL_KEYCHAIN_PROMPT_CURRENT_VERSION */, prompt};
+  return SecACLSetSimpleContents(acl, apps, desc, &sel);
+}
+EXPORT CFDataRef SecCertificateCopyNormalizedIssuerContent(const void *cert, CFErrorRef *err) {
+  (void)cert; if (err) *err = NULL; return NULL;
+}
+EXPORT const void *SecIdentityCopyPreferred(CFStringRef name, CFArrayRef usage, CFArrayRef issuers) {
+  (void)name; (void)usage; (void)issuers; return NULL;
+}
+EXPORT CFDictionaryRef SecPolicyCopyProperties(const void *policy) { (void)policy; return NULL; }
+EXPORT const void *SecTaskCreateFromSelf(CFAllocatorRef a) { (void)a; return NULL; }
+EXPORT CFTypeRef SecTaskCopyValueForEntitlement(const void *t, CFStringRef e, CFErrorRef *err) {
+  (void)t; (void)e; if (err) *err = NULL; return NULL;
+}
+EXPORT CFStringRef SecTaskCopySigningIdentifier(const void *t, CFErrorRef *err) {
+  (void)t; if (err) *err = NULL; return NULL;
+}
+
+/* ---------------- LaunchServices ---------------- */
+/* Private 10.10+ call. Open with the classic API, then report back through the block. */
+typedef struct { CFIndex version; uint32_t flags; const void *application; void *asyncRefCon;
+                 CFDictionaryRef environment; CFArrayRef argv; void *initialEvent; } LSApplicationParameters;
+typedef struct { uint8_t hidden[80]; } FSRef;
+Boolean CFURLGetFSRef(CFURLRef, FSRef *);
+OSStatus LSOpenURLsWithRole(CFArrayRef, uint32_t, const void *, const LSApplicationParameters *, void *, CFIndex);
+OSStatus LSOpenCFURLRef(CFURLRef, CFURLRef *);
+
+EXPORT void _LSOpenURLsWithCompletionHandler(CFArrayRef urls, CFURLRef app, CFDictionaryRef opts,
+                                             struct Block_layout *done) {
+  (void)opts;
+  if (app) {
+    FSRef ref;
+    if (CFURLGetFSRef(app, &ref)) {
+      LSApplicationParameters p = {0, 0x1 /* kLSLaunchDefaults */, &ref, NULL, NULL, NULL, NULL};
+      LSOpenURLsWithRole(urls, 0xFFFFFFFF /* kLSRolesAll */, NULL, &p, NULL, 0);
+    }
+  } else if (urls) {
+    for (CFIndex i = 0, n = CFArrayGetCount(urls); i < n; i++)
+      LSOpenCFURLRef(CFArrayGetValueAtIndex(urls, i), NULL);
+  }
+  if (done) ((void (*)(void *, void *, void *, void *))done->invoke)(done, NULL, NULL, NULL);
+}
+
+/* ---------------- CoreMedia (absent before 10.7) ----------------
+   Only camera capture and VideoToolbox paths use these; both are unavailable on 10.6.
+   Everything reports failure or empty values. */
+typedef struct { int64_t value; int32_t timescale; uint32_t flags; int64_t epoch; } CMTime;
+EXPORT const CMTime kCMTimeInvalid = {0, 0, 0, 0};
+#define CMERR (-12780)
+EXPORT OSStatus CMAudioFormatDescriptionGetStreamBasicDescription(void) { return 0; }
+EXPORT OSStatus CMBlockBufferAppendMemoryBlock(void) { return CMERR; }
+EXPORT OSStatus CMBlockBufferAssureBlockMemory(void) { return CMERR; }
+EXPORT OSStatus CMBlockBufferCreateContiguous(void) { return CMERR; }
+EXPORT OSStatus CMBlockBufferCreateEmpty(void) { return CMERR; }
+EXPORT OSStatus CMBlockBufferCreateWithMemoryBlock(void) { return CMERR; }
+EXPORT size_t CMBlockBufferGetDataLength(void) { return 0; }
+EXPORT OSStatus CMBlockBufferGetDataPointer(void) { return CMERR; }
+EXPORT Boolean CMBlockBufferIsRangeContiguous(void) { return 0; }
+EXPORT OSStatus CMBlockBufferReplaceDataBytes(void) { return CMERR; }
+EXPORT int64_t CMClockConvertHostTimeToSystemUnits(CMTime t) { (void)t; return 0; }
+EXPORT CFDictionaryRef CMCopyDictionaryOfAttachments(void) { return NULL; }
+EXPORT CFTypeRef CMFormatDescriptionGetExtension(void) { return NULL; }
+EXPORT uint32_t CMFormatDescriptionGetMediaSubType(void) { return 0; }
+EXPORT OSStatus CMSampleBufferCreate(void) { return CMERR; }
+EXPORT OSStatus CMSampleBufferCreateForImageBuffer(void) { return CMERR; }
+EXPORT OSStatus CMSampleBufferCreateReady(void) { return CMERR; }
+EXPORT void *CMSampleBufferGetDataBuffer(void) { return NULL; }
+EXPORT void *CMSampleBufferGetFormatDescription(void) { return NULL; }
+EXPORT void *CMSampleBufferGetImageBuffer(void) { return NULL; }
+EXPORT CFIndex CMSampleBufferGetNumSamples(void) { return 0; }
+EXPORT CMTime CMSampleBufferGetPresentationTimeStamp(void *sb) { (void)sb; return kCMTimeInvalid; }
+EXPORT CFArrayRef CMSampleBufferGetSampleAttachmentsArray(void) { return NULL; }
+EXPORT double CMTimeGetSeconds(CMTime t) { return t.timescale ? (double)t.value / t.timescale : 0.0; }
+EXPORT CMTime CMTimeMake(int64_t value, int32_t timescale) {
+  CMTime t = {value, timescale, 1 /* valid */, 0};
+  return t;
+}
+EXPORT OSStatus CMVideoFormatDescriptionCreate(void) { return CMERR; }
+EXPORT OSStatus CMVideoFormatDescriptionCreateForImageBuffer(void) { return CMERR; }
+EXPORT OSStatus CMVideoFormatDescriptionCreateFromH264ParameterSets(void) { return CMERR; }
+EXPORT OSStatus CMVideoFormatDescriptionCreateFromHEVCParameterSets(void) { return CMERR; }
+EXPORT CGRect CMVideoFormatDescriptionGetCleanAperture(void *d, Boolean b) {
+  (void)d; (void)b; CGRect r = {{0, 0}, {0, 0}}; return r;
+}
+typedef struct { int32_t width, height; } CMVideoDimensions;
+EXPORT CMVideoDimensions CMVideoFormatDescriptionGetDimensions(void *d) { (void)d; CMVideoDimensions z = {0, 0}; return z; }
+EXPORT OSStatus CMVideoFormatDescriptionGetH264ParameterSetAtIndex(void) { return CMERR; }
+EXPORT OSStatus CMVideoFormatDescriptionGetHEVCParameterSetAtIndex(void) { return CMERR; }
