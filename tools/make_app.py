@@ -6,6 +6,7 @@ from macho import MachO
 from patch_macho import patch
 from fix_gs_tsd import fix as fix_gs
 from fix_availability import fix as fix_avail
+from fix_angle_cgl import fix as fix_angle
 
 src, outdir, libsnow, sl, gapj = sys.argv[1:6]
 app = os.path.join(outdir, 'Chromium.app')
@@ -55,6 +56,8 @@ for p in sorted(machos):
     if n: print('%-28s fixed %d inlined %%gs TSD reads for 10.6' % (os.path.basename(p)[:28], n))
     for name in fix_avail(p):
         print('%-28s @available(10.10) -> true in %s' % (os.path.basename(p)[:28], name[:60]))
+    if os.path.basename(p) == 'libGLESv2.dylib' and fix_angle(p):
+        print('%-28s ANGLE CGL: no 3.2 Core profile request (10.6 has GL 2.1)' % os.path.basename(p))
 
 # Info.plists: allow 10.6
 for pl in [os.path.join(C, 'Info.plist')] + glob.glob(os.path.join(fw, 'Helpers', '*.app', 'Contents', 'Info.plist')) \
@@ -68,13 +71,19 @@ for pl in [os.path.join(C, 'Info.plist')] + glob.glob(os.path.join(fw, 'Helpers'
         d['CFBundleExecutable'] = 'Chromium-Snow'
     with open(pl, 'wb') as fh: plistlib.dump(d, fh, fmt=plistlib.FMT_XML)
 
+# YouTube: prefer H.264 (cheap to decode in software) over VP9/AV1
+ext_src = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'extensions', 'youtube-h264')
+shutil.copytree(ext_src, os.path.join(C, 'Resources', 'snow-youtube-h264'), dirs_exist_ok=True,
+                ignore=shutil.ignore_patterns('._*'))
+
 # launcher: flags 10.6 needs, plus a log for debugging
 launcher = os.path.join(C, 'MacOS', 'Chromium-Snow')
 with open(launcher, 'w') as fh:
     fh.write('''#!/bin/sh
 # Chromium for Mac OS X 10.6 (chromium-legacy-snow). Starts the real browser with the flags
 # Snow Leopard needs and logs to ~/Library/Logs/ChromiumSnow.log.
-#  --disable-gpu  10.6 only offers OpenGL 2.1; software compositing for now
+#  --disable-gpu  default: pages are composited in software. CHROMIUM_SNOW_GPU=1 uses the
+#                 graphics card instead, through ANGLE's OpenGL backend on 10.6's OpenGL 2.1
 # Multi-process and sandboxed: libsnow emulates the fileports Mojo uses to pass files between
 # processes and adapts Chromium's Seatbelt profiles to 10.6's sandbox compiler.
 # Environment knobs (export before launching, or set in CHROMIUM_SNOW_FLAGS):
@@ -85,7 +94,13 @@ with open(launcher, 'w') as fh:
 DIR="$(cd "$(dirname "$0")" && pwd)"
 LOG="$HOME/Library/Logs/ChromiumSnow.log"
 echo "=== $(date) ===" >> "$LOG"
-exec "$DIR/Chromium" --disable-gpu --enable-logging=stderr --v=0 $CHROMIUM_SNOW_FLAGS "$@" >> "$LOG" 2>&1
+GPU="--disable-gpu"
+[ "$CHROMIUM_SNOW_GPU" = 1 ] && GPU="--use-angle=gl --ignore-gpu-blocklist"
+# YouTube in H.264 rather than VP9/AV1 (much cheaper without hardware decoding);
+# CHROMIUM_SNOW_YT_VP9=1 turns this off.
+EXT="--load-extension=$DIR/../Resources/snow-youtube-h264"
+[ "$CHROMIUM_SNOW_YT_VP9" = 1 ] && EXT="--no-default-browser-check"
+exec "$DIR/Chromium" $GPU "$EXT" --enable-logging=stderr --v=0 $CHROMIUM_SNOW_FLAGS "$@" >> "$LOG" 2>&1
 ''')
 os.chmod(launcher, 0o755)
 print('app ready:', app)

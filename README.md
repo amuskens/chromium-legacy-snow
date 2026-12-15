@@ -74,3 +74,9 @@ app, checks every import resolves on 10.6, and writes `out/Chromium-Snow-<versio
 - "Encryption is not available" for saved passwords (keychain access to investigate).
 
 `docs/ROADMAP.md` has the next steps.
+
+## License
+
+BSD 3-Clause (see `LICENSE`), like Chromium. Chromium Legacy and Chromium are their
+authors' work under their own licenses; this repository contains none of their code or
+binaries, and none of Apple's.

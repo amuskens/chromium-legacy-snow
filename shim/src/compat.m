@@ -294,7 +294,7 @@ __attribute__((constructor)) static void snow_objc_init(void) {
   add("NSWindow", 0, "convertPointFromScreen:", win_point_from_screen, "{CGPoint=dd}@:{CGPoint=dd}");
   add("NSWindow", 0, "animationBehavior", zero_i, "q@:");
   add("NSWindow", 0, "setAnimationBehavior:", nop1, "v@:q");
-  add("NSWindow", 0, "toggleFullScreen:", nop1, "v@:@");
+  /* toggleFullScreen: (10.7) is implemented in titlebar.c */
   add("NSWindow", 0, "setRestorable:", nop1, "v@:c");
   add("NSWindow", 0, "setRestorationClass:", nop1, "v@:#");
   add("NSWindow", 0, "invalidateRestorableState", nop, "v@:");

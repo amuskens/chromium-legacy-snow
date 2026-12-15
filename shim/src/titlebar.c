@@ -26,6 +26,7 @@ extern void *method_setImplementation(void *, void *);
 extern void *method_getImplementation(void *);
 extern const char *method_getTypeEncoding(void *);
 extern const char *class_getName(Class_t);
+extern IMP_t class_replaceMethod(Class_t, SEL_t, IMP_t, const char *);
 void *dlsym(void *, const char *);
 #define SNOW_RTLD_DEFAULT ((void *)-2)
 #define SEL(n) sel_registerName(n)
@@ -48,8 +49,6 @@ static int frame_class_integrated(Class_t fc) {
 static int frame_integrated(id_t frame) {
   if (disabled || !frame) return 0;
   if (!frame_class_integrated(object_getClass(frame))) return 0;
-  id_t w = MSG(id_t, id_t, SEL_t)(frame, SEL("window"));
-  if (w && (MSG(NSUInteger, id_t, SEL_t)(w, SEL("styleMask")) & (1u << 14))) return 0; /* full screen */
   return 1;
 }
 static id_t window_frame(id_t w) {
@@ -120,6 +119,7 @@ static CGPoint shift_origin(id_t self, CGPoint p) {
 }
 static CGPoint h_close(id_t self, SEL_t c) { return shift_origin(self, o_close(self, c)); }
 
+static int in_fullscreen(id_t w);
 /* Re-tile: content view fills the frame, buttons sit above it at their new origins. */
 static void retile(id_t w) {
   id_t frame = window_frame(w);
@@ -132,6 +132,7 @@ static void retile(id_t w) {
   for (NSInteger i = 0; i < 3; i++) {
     id_t btn = MSG(id_t, id_t, SEL_t, NSInteger)(w, SEL("standardWindowButton:"), i);
     if (!btn) continue;
+    if (in_fullscreen(w)) { MSG(void, id_t, SEL_t, BOOL)(btn, SEL("setHidden:"), 1); continue; }
     CGPoint o = MSG(CGPoint, id_t, SEL_t)(frame, SEL(origin_sel[i]));
     MSG(void, id_t, SEL_t, CGPoint)(btn, SEL("setFrameOrigin:"), o);
     MSG(void, id_t, SEL_t, NSUInteger)(btn, SEL("setAutoresizingMask:"), 8 /* min-Y margin: stay at the top */);
@@ -257,6 +258,129 @@ static void h_sendEvent(id_t self, SEL_t c, id_t e) {
   o_sendEvent(self, c, e);
 }
 
+/* ---- full screen (10.7 -[NSWindow toggleFullScreen:]) on 10.6 ----
+ * Chromium enters full screen (F11-style, and HTML5 video/element full screen) with
+ * toggleFullScreen: and then waits for the NSWindowDelegate callbacks
+ * windowWillEnterFullScreen: / windowDidEnterFullScreen: (and the Exit pair), checking
+ * styleMask & NSWindowStyleMaskFullScreen (1 << 14). On 10.6 we: hide the menu bar and Dock
+ * with presentation options, size the window to its screen, hide the traffic lights,
+ * report the full-screen bit from -styleMask, and send the callbacks (will* at once, did*
+ * on the next run-loop turn, as AppKit does after its animation). */
+#define FS_BIT (1u << 14)
+struct fs_state { id_t win; CGRect saved; NSUInteger opts; };
+static struct fs_state fs_tab[16];
+static struct fs_state *fs_find(id_t w) {
+  for (int i = 0; i < 16; i++) if (fs_tab[i].win == w) return &fs_tab[i];
+  return NULL;
+}
+static int in_fullscreen(id_t w) { return fs_find(w) != NULL; }
+
+static NSUInteger (*o_styleMask)(id_t, SEL_t);
+static NSUInteger h_styleMask(id_t self, SEL_t c) {
+  NSUInteger m = o_styleMask(self, c);
+  return in_fullscreen(self) ? (m | FS_BIT) : m;
+}
+static void fs_notify(id_t w, const char *name, const char *delegate_sel) {
+  id_t nsname = MSG(id_t, id_t, SEL_t, const char *)(CLS("NSString"), SEL("stringWithUTF8String:"), name);
+  id_t note = MSG(id_t, id_t, SEL_t, id_t, id_t)(CLS("NSNotification"), SEL("notificationWithName:object:"),
+                                                 nsname, w);
+  id_t del = MSG(id_t, id_t, SEL_t)(w, SEL("delegate"));
+  if (del && class_respondsToSelector(object_getClass(del), SEL(delegate_sel)))
+    MSG(void, id_t, SEL_t, id_t)(del, SEL(delegate_sel), note);
+  id_t nc = MSG(id_t, id_t, SEL_t)(CLS("NSNotificationCenter"), SEL("defaultCenter"));
+  MSG(void, id_t, SEL_t, id_t)(nc, SEL("postNotification:"), note);
+}
+static void set_buttons_hidden(id_t w, BOOL hidden) {
+  for (NSInteger i = 0; i < 3; i++) {
+    id_t b = MSG(id_t, id_t, SEL_t, NSInteger)(w, SEL("standardWindowButton:"), i);
+    if (b) MSG(void, id_t, SEL_t, BOOL)(b, SEL("setHidden:"), hidden);
+  }
+}
+static void fs_finish_enter(id_t self, SEL_t c, id_t arg) {
+  (void)c; (void)arg;
+  fs_notify(self, "NSWindowDidEnterFullScreenNotification", "windowDidEnterFullScreen:");
+}
+static void fs_finish_exit(id_t self, SEL_t c, id_t arg) {
+  (void)c; (void)arg;
+  fs_notify(self, "NSWindowDidExitFullScreenNotification", "windowDidExitFullScreen:");
+}
+static void toggle_fullscreen(id_t self, SEL_t c, id_t sender) {
+  (void)c; (void)sender;
+  id_t app = MSG(id_t, id_t, SEL_t)(CLS("NSApplication"), SEL("sharedApplication"));
+  struct fs_state *st = fs_find(self);
+  slog(st ? "libsnow: full screen: exit\n" : "libsnow: full screen: enter\n");
+  if (!st) {                                   /* enter */
+    for (int i = 0; i < 16 && !st; i++) if (!fs_tab[i].win) st = &fs_tab[i];
+    if (!st) return;
+    fs_notify(self, "NSWindowWillEnterFullScreenNotification", "windowWillEnterFullScreen:");
+    st->saved = MSGS(CGRect, id_t, SEL_t)(self, SEL("frame"));
+    st->opts = MSG(NSUInteger, id_t, SEL_t)(app, SEL("presentationOptions"));
+    st->win = self;
+    MSG(void, id_t, SEL_t, NSUInteger)(app, SEL("setPresentationOptions:"), 2 | 8 /* hide Dock, menu bar */);
+    id_t screen = MSG(id_t, id_t, SEL_t)(self, SEL("screen"));
+    if (!screen) screen = MSG(id_t, id_t, SEL_t)(CLS("NSScreen"), SEL("mainScreen"));
+    CGRect sf = MSGS(CGRect, id_t, SEL_t)(screen, SEL("frame"));
+    set_buttons_hidden(self, 1);
+    MSG(void, id_t, SEL_t, CGRect, BOOL)(self, SEL("setFrame:display:"), sf, 1);
+    MSG(void, id_t, SEL_t, SEL_t, id_t, double)(self, SEL("performSelector:withObject:afterDelay:"),
+                                                SEL("snow_finishEnterFullScreen:"), (id_t)0, 0.0);
+  } else {                                     /* exit */
+    fs_notify(self, "NSWindowWillExitFullScreenNotification", "windowWillExitFullScreen:");
+    CGRect r = st->saved;
+    NSUInteger opts = st->opts;
+    st->win = (id_t)0;
+    MSG(void, id_t, SEL_t, NSUInteger)(app, SEL("setPresentationOptions:"), opts);
+    MSG(void, id_t, SEL_t, CGRect, BOOL)(self, SEL("setFrame:display:"), r, 1);
+    set_buttons_hidden(self, 0);
+    retile(self);
+    MSG(void, id_t, SEL_t, SEL_t, id_t, double)(self, SEL("performSelector:withObject:afterDelay:"),
+                                                SEL("snow_finishExitFullScreen:"), (id_t)0, 0.0);
+  }
+}
+/* 10.6 drops collection-behavior bits it doesn't know (FullScreenPrimary = 1 << 7 and
+   friends), so Chromium reading them back thinks the window can't go full screen. Keep the
+   bits per window and report them back. */
+struct cb_state { id_t win; NSUInteger bits; };
+static struct cb_state cb_tab[64];
+static void (*o_setCB)(id_t, SEL_t, NSUInteger);
+static void h_setCB(id_t self, SEL_t c, NSUInteger b) {
+  o_setCB(self, c, b & 0x1f);   /* the bits 10.6 knows */
+  int free_i = -1;
+  for (int i = 0; i < 64; i++) {
+    if (cb_tab[i].win == self) { cb_tab[i].bits = b; return; }
+    if (!cb_tab[i].win && free_i < 0) free_i = i;
+  }
+  if (free_i >= 0) { cb_tab[free_i].win = self; cb_tab[free_i].bits = b; }
+}
+static NSUInteger (*o_CB)(id_t, SEL_t);
+static NSUInteger h_CB(id_t self, SEL_t c) {
+  for (int i = 0; i < 64; i++) if (cb_tab[i].win == self) return cb_tab[i].bits;
+  return o_CB(self, c);
+}
+
+/* +[NSAnimationContext runAnimationGroup:completionHandler:] (10.7). Chromium's full-screen
+   controller moves the window with it and waits for the completion block; without it the
+   transition never finishes (and window closing, hence Quit, waits forever). 10.6 version:
+   run the changes inside beginGrouping/endGrouping, then queue the completion on the main
+   queue, as AppKit calls it after the animation. */
+static void run_animation_group(id_t cls, SEL_t c, void *changes, void *completion) {
+  (void)c;
+  MSG(void, id_t, SEL_t)(cls, SEL("beginGrouping"));
+  id_t ctx = MSG(id_t, id_t, SEL_t)(cls, SEL("currentContext"));
+  if (changes) ((void (*)(void *, id_t))((struct Block_layout *)changes)->invoke)(changes, ctx);
+  MSG(void, id_t, SEL_t)(cls, SEL("endGrouping"));
+  if (completion) {
+    id_t q = MSG(id_t, id_t, SEL_t)(CLS("NSOperationQueue"), SEL("mainQueue"));
+    MSG(void, id_t, SEL_t, void *)(q, SEL("addOperationWithBlock:"), completion);
+  }
+}
+
+/* A full-screen window may cover the menu-bar area; 10.6 would push it back down. */
+static CGRect (*o_constrain)(id_t, SEL_t, CGRect, id_t);
+static CGRect h_constrain(id_t self, SEL_t c, CGRect r, id_t screen) {
+  return in_fullscreen(self) ? r : o_constrain(self, c, r, screen);
+}
+
 /* -[NSWindow _resizeDirectionForMouseLocation:] (10.7 private): Chromium's frame view asks it
    on every mouse-down that reaches the frame. 10.6 windows resize only from the corner
    widget, so no point is a resize edge (-1). */
@@ -278,6 +402,20 @@ __attribute__((constructor)) static void snow_titlebar_init(void) {
   Class_t nswin = objc_getClass("NSWindow");
   if (nswin && !class_respondsToSelector(nswin, SEL("_resizeDirectionForMouseLocation:")))
     class_addMethod(nswin, SEL("_resizeDirectionForMouseLocation:"), (IMP_t)no_resize_direction, "q@:{CGPoint=dd}");
+  /* Full screen works with either title bar. */
+  Class_t anim = objc_getClass("NSAnimationContext");
+  if (anim && !class_respondsToSelector(object_getClass((id_t)anim), SEL("runAnimationGroup:completionHandler:")))
+    class_addMethod(object_getClass((id_t)anim), SEL("runAnimationGroup:completionHandler:"),
+                    (IMP_t)run_animation_group, "v@:@?@?");
+  if (nswin) {
+    class_replaceMethod(nswin, SEL("toggleFullScreen:"), (IMP_t)toggle_fullscreen, "v@:@");
+    class_addMethod(nswin, SEL("snow_finishEnterFullScreen:"), (IMP_t)fs_finish_enter, "v@:@");
+    class_addMethod(nswin, SEL("snow_finishExitFullScreen:"), (IMP_t)fs_finish_exit, "v@:@");
+    hook(nswin, 0, "styleMask", h_styleMask, (void **)&o_styleMask);
+    hook(nswin, 0, "constrainFrameRect:toScreen:", h_constrain, (void **)&o_constrain);
+    hook(nswin, 0, "setCollectionBehavior:", h_setCB, (void **)&o_setCB);
+    hook(nswin, 0, "collectionBehavior", h_CB, (void **)&o_CB);
+  }
   const char *e = getenv("SNOW_CLASSIC_TITLEBAR");
   if (e && *e && *e != '0') { disabled = 1; return; }
   const char *th = getenv("SNOW_TABSTRIP_HEIGHT");

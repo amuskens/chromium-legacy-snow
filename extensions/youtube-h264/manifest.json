@@ -1,0 +1,13 @@
+{
+  "manifest_version": 3,
+  "name": "Snow Leopard: H.264 on YouTube",
+  "version": "1.0",
+  "description": "Makes YouTube send H.264 instead of VP9/AV1, which are much heavier to decode without hardware video decoding (Mac OS X 10.6).",
+  "content_scripts": [{
+    "matches": ["*://*.youtube.com/*", "*://*.youtube-nocookie.com/*"],
+    "js": ["h264.js"],
+    "run_at": "document_start",
+    "all_frames": true,
+    "world": "MAIN"
+  }]
+}
