@@ -14,7 +14,7 @@ __attribute__((objc_root_class)) @interface SnowDecl { Class isa; } @end
 /* ---- classes 10.6 doesn't have (made inert; see snow_make_inert) ---- */
 #define STUB(name, super) __attribute__((visibility("default"))) @interface name : super @end @implementation name @end
 STUB(NSPopover, NSResponder)
-STUB(NSDraggingItem, NSObject)
+/* NSDraggingItem: see dragging.m */
 STUB(CIDetector, NSObject)
 STUB(AVCaptureDeviceDiscoverySession, NSObject)
 STUB(AVCapturePhotoOutput, NSObject)
@@ -273,7 +273,7 @@ __attribute__((constructor)) static void snow_objc_init(void) {
   private_hooks();
   color_fixes();
   window_fixes();
-  const char *inert[] = {"NSPopover", "NSDraggingItem", "CIDetector", "AVCaptureDevice",
+  const char *inert[] = {"NSPopover", "NSDraggingItem", "SnowDraggingSession", "CIDetector", "AVCaptureDevice",
     "AVCaptureDeviceDiscoverySession", "AVCaptureDeviceInput", "AVCapturePhotoOutput",
     "AVCapturePhotoSettings", "AVCaptureSession", "AVCaptureStillImageOutput",
     "AVCaptureVideoDataOutput", "AVSampleBufferDisplayLayer", "AVCaptureConnection"};
@@ -321,7 +321,7 @@ __attribute__((constructor)) static void snow_objc_init(void) {
   add("NSView", 0, "setTranslatesAutoresizingMaskIntoConstraints:", nop1, "v@:c");
   add("NSView", 0, "removeConstraints:", nop1, "v@:@");
   add("NSView", 0, "setContentHuggingPriority:forOrientation:", nop2, "v@:fq");
-  add("NSView", 0, "beginDraggingSessionWithItems:event:source:", nil3, "@@:@@@");
+  /* beginDraggingSessionWithItems:event:source: (10.7) is implemented in dragging.m */
   add("NSView", 0, "layerContentsRedrawPolicy", zero_i, "q@:");
   add("NSScrollView", 0, "setHorizontalScrollElasticity:", nop1, "v@:q");
   add("NSScrollView", 0, "setVerticalScrollElasticity:", nop1, "v@:q");
@@ -349,5 +349,5 @@ __attribute__((constructor)) static void snow_objc_init(void) {
   add("NSMutableArray", 0, "setObject:atIndexedSubscript:", marr_set, "v@:@Q");
   add("NSDictionary", 0, "objectForKeyedSubscript:", dict_get, "@@:@");
   add("NSMutableDictionary", 0, "setObject:forKeyedSubscript:", mdict_set, "v@:@@");
-  (void)zero_f; (void)nil1;
+  (void)zero_f; (void)nil1; (void)nil3;
 }
