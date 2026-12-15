@@ -12,6 +12,11 @@
  *                 /tmp/libsnow-fp-<uid>-<pid>, send the token, receive the fd (SCM_RIGHTS).
  *
  * Entries are dropped once no send rights to P exist anywhere (including in transit).
+ *
+ * Socket files: the owner unlinks its socket at exit (atexit; most child processes end with
+ * _exit or a signal and never get there, and sandboxed ones may not unlink anyway), and every
+ * process that starts a server first removes the sockets of dead processes. The browser,
+ * unsandboxed, also removes its own child processes' sockets when it exits.
  */
 #include "snow.h"
 
@@ -51,6 +56,13 @@ struct iovec { void *base; size_t len; };
 struct msghdr { void *name; uint32_t namelen; struct iovec *iov; int iovlen; void *control; uint32_t controllen; int flags; };
 ssize_t sendmsg(int, const struct msghdr *, int); ssize_t recvmsg(int, struct msghdr *, int);
 struct sockaddr_un { uint8_t len, family; char path[104]; };
+/* 10.6 x86_64 readdir() (not $INODE64): 32-bit d_ino */
+struct snow_dirent { uint32_t ino; uint16_t reclen; uint8_t type, namlen; char name[256]; };
+void *opendir(const char *); struct snow_dirent *readdir(void *); int closedir(void *);
+int kill(pid_t, int); int atexit(void (*)(void));
+int proc_pidinfo(int, int, uint64_t, void *, int);
+#define PROC_PIDTBSDINFO 3
+#define ESRCH 3
 typedef struct { long sig; char opaque[1160]; } pthread_attr_t_;
 typedef void *pthread_t;
 int pthread_create(pthread_t *, const void *, void *(*)(void *), void *);
@@ -70,6 +82,7 @@ static pthread_mutex_t fport_lock = PTHREAD_MUTEX_INITIALIZER;
 static mach_port_t portset;
 static int server_started;
 static char sock_path[104];
+static pid_t server_pid;
 
 static int dupfd(int fd) {
   int c = fcntl(fd, F_DUPFD, 0);
@@ -157,11 +170,46 @@ static void *socket_server(void *arg) {
   return NULL;
 }
 
+/* Parent pid of `pid`, or -1 (struct proc_bsdinfo: flags, status, xstatus, pid, ppid, ...). */
+static int parent_of(pid_t pid) {
+  uint32_t bi[64];
+  if (proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, bi, sizeof bi) < 20) return -1;
+  return (int)bi[4];
+}
+/* Remove /tmp/libsnow-fp-<uid>-<pid> sockets whose process is gone, and with `children`
+   also those of our own child processes (the browser at exit: they are on their way out). */
+static void sweep(int children) {
+  char prefix[40];
+  int pl = snprintf(prefix, sizeof prefix, "libsnow-fp-%u-", getuid());
+  void *d = opendir("/tmp");
+  if (!d) return;
+  for (struct snow_dirent *e; (e = readdir(d));) {
+    if (strncmp(e->name, prefix, pl)) continue;
+    pid_t pid = 0; const char *q = e->name + pl;
+    if (!*q) continue;
+    for (; *q >= '0' && *q <= '9'; q++) pid = pid * 10 + (*q - '0');
+    if (*q || pid <= 0 || pid == getpid()) continue;
+    int gone = kill(pid, 0) != 0 && *__error() == ESRCH;
+    if (gone || (children && parent_of(pid) == getpid())) {
+      char path[104];
+      snprintf(path, sizeof path, "/tmp/%s", e->name);
+      unlink(path);
+    }
+  }
+  closedir(d);
+}
+static void at_exit(void) {
+  if (server_pid != getpid()) return;   /* a fork()ed copy doesn't own the socket */
+  unlink(sock_path);
+  sweep(1);
+}
+
 static void start_server(void) {   /* caller holds fport_lock */
   if (server_started) return;
   server_started = 1;
   mach_port_allocate(mach_task_self_, MACH_PORT_RIGHT_PORT_SET, &portset);
   snprintf(sock_path, sizeof sock_path, "/tmp/libsnow-fp-%u-%d", getuid(), getpid());
+  sweep(0);
   unlink(sock_path);
   int ls = socket(AF_UNIX, SOCK_STREAM, 0);
   struct sockaddr_un a; memset(&a, 0, sizeof a);
@@ -169,11 +217,22 @@ static void start_server(void) {   /* caller holds fport_lock */
   if (ls >= 0 && bind(ls, &a, sizeof a) == 0 && listen(ls, 64) == 0) {
     chmod(sock_path, 0600);
     fcntl(ls, F_SETFD, 1);
+    server_pid = getpid();
+    atexit(at_exit);
     pthread_t t;
     pthread_create(&t, NULL, socket_server, (void *)(intptr_t)ls); pthread_detach(t);
   }
   pthread_t t;
   pthread_create(&t, NULL, mach_server, NULL); pthread_detach(t);
+}
+
+/* Called before a sandbox is applied: start the fileport server (bind its socket) while the
+   process may still create files in /tmp. A sandboxed process that sends descriptors (the
+   audio service sends its sync sockets to renderers) can't bind afterwards. */
+void snow_fileport_prestart(void) {
+  pthread_mutex_lock(&fport_lock);
+  start_server();
+  pthread_mutex_unlock(&fport_lock);
 }
 
 EXPORT int fileport_makeport(int fd, mach_port_t *port) {
