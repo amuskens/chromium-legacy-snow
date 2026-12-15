@@ -23,6 +23,37 @@ EXPORT void arc4random_buf(void *buf, size_t n) {
   }
 }
 
+/* getentropy (10.12): Chromium 127's base::RandBytes, PartitionAlloc and BoringSSL call it
+ * unconditionally (124 checked for it). Reads /dev/urandom through a descriptor opened when
+ * libsnow loads, before any sandbox is applied, so sandboxed processes can still use it;
+ * arc4random (which 10.6 seeds from /dev/urandom) if that descriptor is unavailable. */
+int open(const char *, int, ...); int close(int); int fcntl(int, int, ...);
+ssize_t read(int, void *, size_t); int *__error(void);
+static int urandom_fd = -1;
+__attribute__((constructor)) static void snow_urandom_init(void) {
+  urandom_fd = open("/dev/urandom", 0 /* O_RDONLY */);
+  if (urandom_fd >= 0) fcntl(urandom_fd, 2 /* F_SETFD */, 1 /* FD_CLOEXEC */);
+}
+EXPORT int getentropy(void *buf, size_t n) {
+  if (n > 256) { *__error() = 5 /* EIO */; return -1; }
+  uint8_t *p = buf;
+  while (n && urandom_fd >= 0) {
+    ssize_t k = read(urandom_fd, p, n);
+    if (k <= 0) { if (k < 0 && *__error() == 4 /* EINTR */) continue; break; }
+    p += k; n -= (size_t)k;
+  }
+  if (n) arc4random_buf(p, n);
+  return 0;
+}
+
+/* aligned_alloc (C11, 10.15): weak in Chromium 127 (Dawn), called without a check. */
+int posix_memalign(void **, size_t, size_t);
+EXPORT void *aligned_alloc(size_t align, size_t size) {
+  void *p = NULL;
+  if (align < sizeof(void *)) align = sizeof(void *);
+  return posix_memalign(&p, align, size) == 0 ? p : NULL;
+}
+
 EXPORT __attribute__((noreturn)) void abort_report_np(const char *fmt, ...) {
   char buf[1024];
   va_list ap; va_start(ap, fmt);

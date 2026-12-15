@@ -22,7 +22,8 @@ RETURNS: functions made to return a constant (xor %eax,%eax; ret)
       CALayerHost. 10.6 has both classes, but its window server doesn't host another
       process's context: the window stays empty. With it false Chromium sends each frame as an
       IOSurface and the browser sets it as a CALayer's contents, which 10.6 does display.
-usage: fix_availability.py <Chromium Framework> [--dry]"""
+Sites are found by function symbol and the call pattern inside the function, so they follow the
+build (same in 124 and 127). usage: fix_availability.py <Chromium Framework> [--dry]"""
 import struct, sys
 from macho import MachO, read_file
 from fix_gs_tsd import text_range

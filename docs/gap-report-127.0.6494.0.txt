@@ -1,0 +1,129 @@
+== libraries not available on 10.6 (non-weak links) ==
+    53  /System/Library/Frameworks/CoreMedia.framework/Versions/A/CoreMedia
+    23  /System/Library/Frameworks/AVFoundation.framework/Versions/A/AVFoundation
+== 10.6 files not pulled yet: 27
+   /System/Library/Frameworks/AVFAudio.framework/Versions/A/AVFAudio
+   /System/Library/Frameworks/AVFoundation.framework/Versions/A/AVFoundation
+   /System/Library/Frameworks/Accelerate.framework/Versions/A/Frameworks/vecLib.framework/Versions/A/libBLAS.dylib
+   /System/Library/Frameworks/Accelerate.framework/Versions/A/Frameworks/vecLib.framework/Versions/A/libLAPACK.dylib
+   /System/Library/Frameworks/Accelerate.framework/Versions/A/Frameworks/vecLib.framework/Versions/A/libvMisc.dylib
+   /System/Library/Frameworks/Accessibility.framework/Versions/A/Accessibility
+   /System/Library/Frameworks/AuthenticationServices.framework/Versions/A/AuthenticationServices
+   /System/Library/Frameworks/CoreBluetooth.framework/Versions/A/CoreBluetooth
+   /System/Library/Frameworks/CoreML.framework/Versions/A/CoreML
+   /System/Library/Frameworks/CoreMedia.framework/Versions/A/CoreMedia
+   /System/Library/Frameworks/CryptoTokenKit.framework/Versions/A/CryptoTokenKit
+   /System/Library/Frameworks/GameController.framework/Versions/A/GameController
+   /System/Library/Frameworks/LocalAuthentication.framework/Versions/A/LocalAuthentication
+   /System/Library/Frameworks/LocalAuthenticationEmbeddedUI.framework/Versions/A/LocalAuthenticationEmbeddedUI
+   /System/Library/Frameworks/MediaAccessibility.framework/Versions/A/MediaAccessibility
+   /System/Library/Frameworks/MediaPlayer.framework/Versions/A/MediaPlayer
+   /System/Library/Frameworks/Metal.framework/Versions/A/Metal
+   /System/Library/Frameworks/MetalKit.framework/Versions/A/MetalKit
+   /System/Library/Frameworks/QuickLook.framework/Versions/A/QuickLook
+   /System/Library/Frameworks/SafariServices.framework/Versions/A/SafariServices
+   /System/Library/Frameworks/ScreenCaptureKit.framework/Versions/A/ScreenCaptureKit
+   /System/Library/Frameworks/UniformTypeIdentifiers.framework/Versions/A/UniformTypeIdentifiers
+   /System/Library/Frameworks/UserNotifications.framework/Versions/A/UserNotifications
+   /System/Library/Frameworks/VideoToolbox.framework/Versions/A/VideoToolbox
+   /System/Library/Frameworks/Vision.framework/Versions/A/Vision
+   /usr/lib/libpmenergy.dylib
+   /usr/lib/libpmsample.dylib
+== missing symbols: 69 hard, 186 weak ==
+
+-- AppKit (10 hard / 38 weak)
+    _NSAccessibilityAnnouncementKey   <- Chromium Framework
+    _NSAccessibilityAnnouncementRequestedNotification   <- Chromium Framework
+    _NSPreferredScrollerStyleDidChangeNotification   <- Chromium Framework
+    _NSWindowDidChangeBackingPropertiesNotification   <- Chromium Framework
+    _NSWindowDidEnterFullScreenNotification   <- Chromium Framework
+    _NSWindowDidExitFullScreenNotification   <- Chromium Framework
+    _NSWindowWillEnterFullScreenNotification   <- Chromium Framework
+    _NSWindowWillExitFullScreenNotification   <- Chromium Framework
+    _OBJC_CLASS_$_NSDraggingItem   <- Chromium Framework
+    _OBJC_CLASS_$_NSPopover   <- Chromium Framework
+
+-- ApplicationServices (6 hard / 28 weak)
+    _CTFontCollectionCreateMatchingFontDescriptorsForFamily   <- Chromium Framework
+    _CTFontCopyVariationAxesInternal   <- Chromium Framework
+    _CTFontDescriptorIsSystemUIFont   <- Chromium Framework
+    _CTFontDrawGlyphs   <- Chromium Framework
+    _CTFontManagerCreateFontDescriptorFromData   <- Chromium Framework
+    __LSOpenURLsWithCompletionHandler   <- Chromium Framework
+
+-- CoreAudio (0 hard / 1 weak)
+
+-- CoreFoundation (2 hard / 4 weak)
+    _CFStringGetHyphenationLocationBeforeIndex   <- Chromium Framework
+    _CFStringIsHyphenationAvailableForLocale   <- Chromium Framework
+
+-- CoreVideo (0 hard / 14 weak)
+
+-- CoreWLAN (0 hard / 1 weak)
+
+-- Foundation (0 hard / 11 weak)
+
+-- IOSurface (0 hard / 1 weak)
+
+-- OpenDirectory (1 hard / 0 weak)
+    _kODAttributeTypeMetaRecordName   <- Chromium Framework,org.chromium.Chromiu
+
+-- QuartzCore (5 hard / 5 weak)
+    _CIDetectorAccuracy   <- Chromium Framework
+    _CIDetectorAccuracyHigh   <- Chromium Framework
+    _CIDetectorAccuracyLow   <- Chromium Framework
+    _CIDetectorTypeFace   <- Chromium Framework
+    _OBJC_CLASS_$_CIDetector   <- Chromium Framework
+
+-- Security (10 hard / 35 weak)
+    _SecACLCopyContents   <- Chromium Framework
+    _SecACLSetContents   <- Chromium Framework
+    _SecCertificateCopyNormalizedIssuerContent   <- Chromium Framework
+    _SecIdentityCopyPreferred   <- Chromium Framework
+    _SecPolicyCopyProperties   <- Chromium Framework
+    _SecTaskCopySigningIdentifier   <- Chromium Framework
+    _SecTaskCopyValueForEntitlement   <- Chromium Framework
+    _SecTaskCreateFromSelf   <- Chromium Framework
+    _kSecPolicyAppleSSL   <- Chromium Framework
+    _kSecPolicyOid   <- Chromium Framework
+
+-- libSystem.B.dylib (18 hard / 23 weak)
+    _APP_SANDBOX_READ   <- Chromium Framework
+    _APP_SANDBOX_READ_WRITE   <- Chromium Framework
+    ___sincosf_stret   <- Chromium Framework
+    __tlv_atexit   <- Chromium Framework
+    __tlv_bootstrap   <- Chromium Framework,Chromium Helper,Chromium Helper (Ale,Chromium Helper (GPU,Chromium Helper (Plu,Chromium Helper (Ren,app_mode_loader,chrome_crashpad_hand,libvk_swiftshader.dy,org.chromium.Chromiu
+    _abort_report_np   <- Chromium,Chromium Framework,Chromium Helper,Chromium Helper (Ale,Chromium Helper (GPU,Chromium Helper (Plu,Chromium Helper (Ren
+    _arc4random_buf   <- Chromium Framework
+    _dispatch_data_create   <- libGLESv2.dylib
+    _getentropy   <- Chromium Framework,chrome_crashpad_hand,org.chromium.Chromiu
+    _getsectiondata   <- Chromium Framework
+    _posix_spawn_file_actions_addinherit_np   <- Chromium Framework,app_mode_loader,chrome_crashpad_hand,libGLESv2.dylib,org.chromium.Chromiu
+    _pthread_mutexattr_setpolicy_np   <- Chromium Framework
+    _sandbox_extension_consume   <- Chromium Framework
+    _sandbox_extension_issue_file   <- Chromium Framework
+    _sandbox_extension_release   <- Chromium Framework
+    _sandbox_init_with_parameters   <- Chromium Helper,Chromium Helper (Ale,Chromium Helper (GPU,Chromium Helper (Plu,Chromium Helper (Ren
+    _strnlen   <- Chromium Framework,chrome_crashpad_hand
+    _wcsdup   <- Chromium Framework
+
+-- libcups.2.dylib (0 hard / 25 weak)
+
+-- libobjc.A.dylib (17 hard / 0 weak)
+    _objc_autorelease   <- Chromium Framework
+    _objc_autoreleasePoolPop   <- Chromium Framework,app_mode_loader,chrome_crashpad_hand,libGLESv2.dylib,libvk_swiftshader.dy,org.chromium.Chromiu
+    _objc_autoreleasePoolPush   <- Chromium Framework,app_mode_loader,chrome_crashpad_hand,libGLESv2.dylib,libvk_swiftshader.dy,org.chromium.Chromiu
+    _objc_autoreleaseReturnValue   <- Chromium Framework,app_mode_loader,chrome_crashpad_hand
+    _objc_copyWeak   <- Chromium Framework
+    _objc_destroyWeak   <- Chromium Framework
+    _objc_initWeak   <- Chromium Framework
+    _objc_loadWeakRetained   <- Chromium Framework
+    _objc_moveWeak   <- Chromium Framework
+    _objc_release   <- Chromium Framework,app_mode_loader,chrome_crashpad_hand,org.chromium.Chromiu
+    _objc_retain   <- Chromium Framework,app_mode_loader,chrome_crashpad_hand,org.chromium.Chromiu
+    _objc_retainAutorelease   <- Chromium Framework,app_mode_loader,chrome_crashpad_hand
+    _objc_retainAutoreleaseReturnValue   <- Chromium Framework,chrome_crashpad_hand
+    _objc_retainAutoreleasedReturnValue   <- Chromium Framework,app_mode_loader,chrome_crashpad_hand
+    _objc_retainBlock   <- Chromium Framework
+    _objc_storeStrong   <- Chromium Framework,chrome_crashpad_hand
+    _objc_storeWeak   <- Chromium Framework

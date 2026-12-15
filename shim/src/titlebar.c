@@ -219,18 +219,36 @@ static void perform_drag(id_t self, SEL_t c, id_t event) {
  * On 10.11+ AppKit asks Chromium where the window may be dragged. On 10.6 nothing asks, so
  * for a left mouse-down in the tab-strip band we ask Chromium ourselves through the window's
  * host interface (the same route BrowserWindowFrame uses for _titlebarHeight):
- *   bridge = [window bridge]; host = bridge->host_ (offset 0x40);
- *   host->GetIsDraggableBackgroundAt(const gfx::Point&, bool*)   (vtable offset 0xa8)
- * Offsets are for Chromium Legacy 124.0.6367.207; SNOW_NO_TITLEBAR_DRAG=1 turns this off. */
+ *   bridge = [window bridge]; host = bridge->host_ (SnowWindowHostOffset);
+ *   host->GetIsDraggableBackgroundAt(const gfx::Point&, bool*)   (vtable offset SnowDraggableSlot)
+ * The offsets depend on the Chromium build: tools/find_offsets.py finds them in the framework
+ * and make_app.py writes them to the app's Info.plist (0x40 and 0xa8 in 124 and 127). Without
+ * them, or with SNOW_NO_TITLEBAR_DRAG=1, the tab strip doesn't drag the window. */
 static int drag_disabled;
+static long host_offset = -1, draggable_slot = -1;
+static long info_number(const char *key) {
+  id_t bundle = MSG(id_t, id_t, SEL_t)(CLS("NSBundle"), SEL("mainBundle"));
+  id_t k = MSG(id_t, id_t, SEL_t, const char *)(CLS("NSString"), SEL("stringWithUTF8String:"), key);
+  id_t v = bundle ? MSG(id_t, id_t, SEL_t, id_t)(bundle, SEL("objectForInfoDictionaryKey:"), k) : (id_t)0;
+  if (!v || !MSG(BOOL, id_t, SEL_t, SEL_t)(v, SEL("respondsToSelector:"), SEL("longValue"))) return 0;
+  return MSG(long, id_t, SEL_t)(v, SEL("longValue"));
+}
 typedef struct { int x, y; } snow_point;
 static int chromium_draggable(id_t w, snow_point pt) {
+  if (host_offset < 0) {
+    host_offset = info_number("SnowWindowHostOffset");
+    draggable_slot = info_number("SnowDraggableSlot");
+    char buf[96];
+    snprintf(buf, sizeof buf, "libsnow: tab strip drag: host_ at %#lx, slot %#lx\n", host_offset, draggable_slot);
+    slog(buf);
+  }
+  if (host_offset <= 0 || draggable_slot <= 0 || (host_offset | draggable_slot) & 7) return 0;
   if (!class_respondsToSelector(object_getClass(w), SEL("bridge"))) return 0;
   char *bridge = MSG(char *, id_t, SEL_t)(w, SEL("bridge"));
   if (!bridge) return 0;
-  void *host = *(void **)(bridge + 0x40);
+  void *host = *(void **)(bridge + host_offset);
   if (!host) return 0;
-  BOOL (*fn)(void *, const snow_point *, BOOL *) = (*(void ***)host)[0xa8 / 8];
+  BOOL (*fn)(void *, const snow_point *, BOOL *) = (*(void ***)host)[draggable_slot / 8];
   BOOL draggable = 0;
   if (!fn(host, &pt, &draggable)) return 0;
   return draggable;

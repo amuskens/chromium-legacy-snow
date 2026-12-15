@@ -1,31 +1,39 @@
 #!/bin/sh
 # Build Chromium for Mac OS X 10.6 from a Chromium Legacy release.
 #
-#   ./build.sh <llvm bin dir> <sl-libs dir>
+#   ./build.sh <llvm bin dir> <sl-libs dir> [build]
 #
 # <llvm bin dir>  clang + ld64.lld (any LLVM >= 15 release; no macOS SDK needed)
 # <sl-libs dir>   copies of the 10.6.8 binaries listed in tools/sl-libs.txt
+# [build]         a Chromium Legacy release from tools/builds.py: 124 (default,
+#                 124.0.6367.207.1) or 127 (build 1303823, Chromium 127.0.6494.0)
+# VENDOR=<dir>    where releases are downloaded/unpacked (default: ./vendor)
 #
 # Output: out/Chromium-Snow-<version>/Chromium.app and out/Chromium-Snow-<version>.tar.gz
 set -e
 LLVM="$1"; SL="$2"
-[ -x "$LLVM/clang" ] && [ -d "$SL" ] || { sed -n '2,10p' "$0"; exit 1; }
+[ -x "$LLVM/clang" ] && [ -d "$SL" ] || { sed -n '2,12p' "$0"; exit 1; }
 HERE="$(cd "$(dirname "$0")" && pwd)"
-VER=124.0.6367.207.1
-URL="https://github.com/blueboxd/chromium-legacy/releases/download/stable/$VER.tar.xz"
+B="$(python3 "$HERE/tools/builds.py" "${3:-124}" name)"      # release name = vendor folder
+URL="$(python3 "$HERE/tools/builds.py" "$B" url)"
+VER="$(python3 "$HERE/tools/builds.py" "$B" out)"           # name of the output
+VENDOR="${VENDOR:-$HERE/vendor}"
 
-if [ ! -d "$HERE/vendor/$VER/Chromium.app" ]; then
-  mkdir -p "$HERE/vendor"
-  curl -L "$URL" -o "$HERE/vendor/$VER.tar.xz"
-  tar -xJf "$HERE/vendor/$VER.tar.xz" -C "$HERE/vendor" --exclude='._*'
+if [ ! -d "$VENDOR/$B/Chromium.app" ]; then
+  mkdir -p "$VENDOR"
+  curl -L "$URL" -o "$VENDOR/$B.tar.xz"
+  # (xattr warnings on non-Apple file systems are harmless; the file list is checked below)
+  tar -xJf "$VENDOR/$B.tar.xz" -C "$VENDOR" --exclude='._*' || true
+  [ -f "$VENDOR/$B/Chromium.app/Contents/Info.plist" ] || { echo "unpacking $B failed" >&2; exit 1; }
+  rm -f "$VENDOR/$B.tar.xz"
 fi
 
 sh "$HERE/shim/build.sh" "$LLVM" "$SL"
 mkdir -p "$HERE/out"
 
 cd "$HERE/tools"
-python3 gap.py "$HERE/vendor/$VER/Chromium.app/Contents" "$SL" --json "$HERE/out/gap.json" > "$HERE/out/gap.txt"
+python3 gap.py "$VENDOR/$B/Chromium.app/Contents" "$SL" --json "$HERE/out/gap-$VER.json" > "$HERE/out/gap-$VER.txt"
 OUT="$HERE/out/Chromium-Snow-$VER"
-python3 make_app.py "$HERE/vendor/$VER/Chromium.app" "$OUT" "$HERE/shim/build/libsnow.dylib" "$SL" "$HERE/out/gap.json"
+python3 make_app.py "$VENDOR/$B/Chromium.app" "$OUT" "$HERE/shim/build/libsnow.dylib" "$SL" "$HERE/out/gap-$VER.json" "$B"
 python3 verify_app.py "$OUT/Chromium.app" "$SL"
 python3 package.py "$OUT" "$HERE/out/Chromium-Snow-$VER.tar.gz"

@@ -20,6 +20,11 @@ EXPORT Boolean CVBufferHasAttachment(void *buffer, CFStringRef key) {
 }
 
 /* ---------------- CoreText ---------------- */
+/* Private (10.13+), imported by Chromium 127's blink to clamp variable-font axis values: the
+ * axes without their localized names. The public call returns the same dictionaries. */
+CFArrayRef CTFontCopyVariationAxes(CTFontRef);
+EXPORT CFArrayRef CTFontCopyVariationAxesInternal(CTFontRef font) { return CTFontCopyVariationAxes(font); }
+
 /* 10.7. Skia draws every glyph through this. Same result via CGContextShowGlyphsAtPositions. */
 EXPORT void CTFontDrawGlyphs(CTFontRef font, const CGGlyph glyphs[], const CGPoint positions[],
                              size_t count, CGContextRef ctx) {
