@@ -4,8 +4,9 @@ Chromium 124 on **Mac OS X 10.6.8 Snow Leopard** (Intel, 64-bit).
 
 It runs. On a 2011 MacBook Pro with 10.6.8 it starts, browses HTTPS sites (Wikipedia,
 Hacker News, andersmuskens.art) and renders modern pages, fonts and images. It runs
-multi-process with Chromium's sandbox, the tab strip sits in the title bar with the traffic
-lights as on current macOS, and the FaceTime camera and the microphone work in web pages.
+multi-process with Chromium's sandbox, pages are drawn and composited on the graphics card
+(WebGL included), the tab strip sits in the title bar with the traffic lights as on current
+macOS, and the FaceTime camera and the microphone work in web pages.
 
 ## How
 
@@ -24,9 +25,12 @@ release for 10.7 Lion and makes its binaries load on 10.6:
    requirements 10.6 can't meet.
 3. **`tools/fix_gs_tsd.py`** fixes Chromium's inlined thread-specific-data reads
    (`%gs:0x0` on 10.7+ is `%gs:0x60` on 10.6).
-4. **`tools/fix_availability.py`** turns one `@available(macOS 10.10)` check into "true", so
-   the tab strip leaves room for the traffic lights.
-5. **`tools/make_app.py`** assembles the app, sets `LSMinimumSystemVersion` to 10.6 and adds a
+4. **`tools/fix_availability.py`** changes four checks in the framework: the tab strip leaves
+   room for the traffic lights, Chromium Legacy no longer forces software rendering on old
+   systems, and frames reach the window as IOSurfaces (see GPU below).
+5. **`tools/fix_angle_cgl.py`** lets ANGLE's OpenGL backend start on 10.6's OpenGL 2.1 and
+   fixes a limit it computes wrongly there.
+6. **`tools/make_app.py`** assembles the app, sets `LSMinimumSystemVersion` to 10.6 and adds a
    launcher with the flags 10.6 needs.
 
 See `docs/HOW-IT-WORKS.md` for detail and `docs/gap-report.txt` for the measured gap.
@@ -34,8 +38,7 @@ See `docs/HOW-IT-WORKS.md` for detail and `docs/gap-report.txt` for the measured
 ## Running
 
 Unpack `Chromium-Snow-124.0.6367.207.1.tar.gz` and open `Chromium.app`. The launcher starts
-Chromium with `--disable-gpu` (10.6 only has OpenGL 2.1; pages are composited in software)
-and logs to `~/Library/Logs/ChromiumSnow.log`.
+Chromium with the switches 10.6 needs and logs to `~/Library/Logs/ChromiumSnow.log`.
 
 | Setting | Effect |
 |---------|--------|
@@ -43,6 +46,19 @@ and logs to `~/Library/Logs/ChromiumSnow.log`.
 | `CHROMIUM_SNOW_FLAGS="--single-process"` | everything in one process |
 | `SNOW_SANDBOX_AUDIO=1` | sandbox the audio service as well (see below) |
 | `SNOW_CLASSIC_TITLEBAR=1` | keep the 10.6 title bar above the tab strip |
+| `CHROMIUM_SNOW_GPU=0`, or `defaults write org.chromium.Chromium SnowGPU -bool NO` | composite in software (see GPU below) |
+| `CHROMIUM_SNOW_YT_VP9=1` | don't ask YouTube for H.264 |
+
+**GPU.** Pages are rasterized and composited on the graphics card through ANGLE's OpenGL
+backend, on 10.6's OpenGL 2.1. Measured on a 2011 MacBook Pro (Radeon HD 6750M): the WebGL
+Aquarium demo with 500 fish at about 22 frames a second, 720p H.264 video with about 1% of
+frames dropped (decoded in software, drawn by the card), GPU process sandboxed. It is the
+only graphics card tried so far. What
+OpenGL 2.1 can't do: **WebGL 2** (pages that need it, such as current three.js, show
+nothing) and hardware video decoding. Software mode (`CHROMIUM_SNOW_GPU=0`, or the
+`defaults` line above when you start the app from the Finder) composites on the CPU and
+runs WebGL 1 and 2 in SwiftShader, slowly. If the GPU process keeps crashing, Chromium
+falls back to software by itself.
 
 **Sandbox on 10.6.** Renderers, GPU, network and utility processes run under Chromium's own
 profiles, compiled by 10.6's `libsandbox`. Where 10.6 lacks a filter or operation, libsnow
@@ -67,7 +83,8 @@ app, checks every import resolves on 10.6, and writes `out/Chromium-Snow-<versio
 
 ## Known issues
 
-- No GPU acceleration; no hardware video decoding.
+- GPU mode has WebGL 1 only, and has been tried on one graphics card (Radeon HD 6750M).
+- No hardware video decoding.
 - The audio service is not sandboxed (see above).
 - Drag-and-drop of tabs/links (`NSDraggingSession` is 10.7) does nothing.
 - Full-screen mode (10.7) does nothing.

@@ -32,7 +32,12 @@ redirect.update({'_posix_spawnattr_setflags', '_syscall', '_mach_error_string', 
                  # 10.6 libsandbox: compile with 10.6 substitutions, 4-field profile for apply
                  '_sandbox_compile_string', '_sandbox_apply',
                  # 10.6 sandbox_set_param overruns its array (realloc in bytes, not pointers)
-                 '_sandbox_create_params', '_sandbox_set_param', '_sandbox_free_params'})
+                 '_sandbox_create_params', '_sandbox_set_param', '_sandbox_free_params',
+                 # weak imports that Chromium's GPU compositor reads without a null check
+                 '_kCGColorSpaceExtendedSRGB', '_kCGColorSpaceDisplayP3', '_kCGColorSpaceITUR_2020_PQ',
+                 '_kCGColorSpaceITUR_2020_HLG', '_kCGColorSpaceExtendedLinearSRGB',
+                 # weak functions it calls on the same paths
+                 '_IOSurfaceSetPurgeable', '_CVBufferCopyAttachment', '_CVBufferHasAttachment'})
 
 fw = os.path.realpath(os.path.join(C, 'Frameworks', 'Chromium Framework.framework', 'Versions', 'Current'))
 snow_dst = os.path.join(fw, 'Libraries', 'libsnow.dylib')
@@ -55,9 +60,10 @@ for p in sorted(machos):
     n = len(fix_gs(p))
     if n: print('%-28s fixed %d inlined %%gs TSD reads for 10.6' % (os.path.basename(p)[:28], n))
     for name in fix_avail(p):
-        print('%-28s @available(10.10) -> true in %s' % (os.path.basename(p)[:28], name[:60]))
-    if os.path.basename(p) == 'libGLESv2.dylib' and fix_angle(p):
-        print('%-28s ANGLE CGL: no 3.2 Core profile request (10.6 has GL 2.1)' % os.path.basename(p))
+        print('%-28s check patched: %s' % (os.path.basename(p)[:28], name[:70]))
+    if os.path.basename(p) == 'libGLESv2.dylib':
+        for what in fix_angle(p):
+            print('%-28s ANGLE on OpenGL 2.1: %s' % (os.path.basename(p), what))
 
 # Info.plists: allow 10.6
 for pl in [os.path.join(C, 'Info.plist')] + glob.glob(os.path.join(fw, 'Helpers', '*.app', 'Contents', 'Info.plist')) \
@@ -82,8 +88,10 @@ with open(launcher, 'w') as fh:
     fh.write('''#!/bin/sh
 # Chromium for Mac OS X 10.6 (chromium-legacy-snow). Starts the real browser with the flags
 # Snow Leopard needs and logs to ~/Library/Logs/ChromiumSnow.log.
-#  --disable-gpu  default: pages are composited in software. CHROMIUM_SNOW_GPU=1 uses the
-#                 graphics card instead, through ANGLE's OpenGL backend on 10.6's OpenGL 2.1
+# Pages are drawn and composited on the graphics card, through ANGLE's OpenGL backend on
+# 10.6's OpenGL 2.1 (WebGL 1 only). To composite in software instead (WebGL 1 and 2 through
+# SwiftShader), set CHROMIUM_SNOW_GPU=0 or run
+#   defaults write org.chromium.Chromium SnowGPU -bool NO
 # Multi-process and sandboxed: libsnow emulates the fileports Mojo uses to pass files between
 # processes and adapts Chromium's Seatbelt profiles to 10.6's sandbox compiler.
 # Environment knobs (export before launching, or set in CHROMIUM_SNOW_FLAGS):
@@ -94,8 +102,16 @@ with open(launcher, 'w') as fh:
 DIR="$(cd "$(dirname "$0")" && pwd)"
 LOG="$HOME/Library/Logs/ChromiumSnow.log"
 echo "=== $(date) ===" >> "$LOG"
-GPU="--disable-gpu"
-[ "$CHROMIUM_SNOW_GPU" = 1 ] && GPU="--use-angle=gl --ignore-gpu-blocklist"
+# (Chromium Legacy adds the software switches itself below 10.10; fix_availability.py turns
+# that off so that the choice is made here.)
+# GPU: --ignore-gpu-blocklist because Chromium's list knows nothing this old;
+# --disable-gpu-memory-buffer-video-frames because video frames in IOSurfaces come out black
+# on OpenGL 2.1 (they are uploaded as ordinary textures instead).
+SOFT="--disable-gpu --disable-gpu-compositing --use-gl=angle --use-angle=swiftshader-webgl"
+GPU="--use-gl=angle --use-angle=gl --ignore-gpu-blocklist --disable-gpu-memory-buffer-video-frames"
+[ "$(defaults read org.chromium.Chromium SnowGPU 2>/dev/null)" = 0 ] && GPU="$SOFT"
+[ "$CHROMIUM_SNOW_GPU" = 0 ] && GPU="$SOFT"
+[ "$CHROMIUM_SNOW_GPU" = 1 ] && GPU="--use-gl=angle --use-angle=gl --ignore-gpu-blocklist --disable-gpu-memory-buffer-video-frames"
 # YouTube in H.264 rather than VP9/AV1 (much cheaper without hardware decoding);
 # CHROMIUM_SNOW_YT_VP9=1 turns this off.
 EXT="--load-extension=$DIR/../Resources/snow-youtube-h264"

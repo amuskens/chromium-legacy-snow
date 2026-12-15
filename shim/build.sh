@@ -15,7 +15,13 @@ done
 "$LLVM/clang" $CFLAGS -x objective-c -fobjc-runtime=macosx-10.6 -fno-objc-arc -fconstant-cfstrings \
   -Wno-objc-root-class -Wno-objc-method-access -c "$HERE/src/avcapture.m" -o "$OUT/avcapture.o"
 "$LLVM/clang" -target x86_64-apple-macosx10.6 -c "$HERE/src/tlv_x86_64.s" -o "$OUT/tlv_x86_64.o"
+# lld writes its output through mmap; on an exFAT volume the file can read back as zeros.
+# Link in the system temp dir and copy the result.
+TMP="$(mktemp -d)"
 "$LLVM/ld64.lld" -arch x86_64 -platform_version macos 10.6 10.6 -dylib \
   -install_name @rpath/libsnow.dylib -current_version 1.0 -compatibility_version 1.0 \
-  -o "$OUT/libsnow.dylib" "$OUT"/*.o "$OUT"/tbd/*.tbd
+  -o "$TMP/libsnow.dylib" "$OUT"/*.o "$OUT"/tbd/*.tbd
+cp "$TMP/libsnow.dylib" "$OUT/libsnow.dylib"
+cmp -s "$TMP/libsnow.dylib" "$OUT/libsnow.dylib" || { echo "libsnow.dylib did not copy intact" >&2; exit 1; }
+rm -rf "$TMP"
 echo "built $OUT/libsnow.dylib"

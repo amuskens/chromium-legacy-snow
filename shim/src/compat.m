@@ -39,6 +39,13 @@ EXPORT NSString *const AVMediaTypeMuxed = @"muxx";
 EXPORT NSString *const kODAttributeTypeMetaRecordName = @"dsAttrTypeStandard:AppleMetaRecordName";
 EXPORT NSString *const kSecPolicyOid = @"SecPolicyOid";
 EXPORT NSString *const kSecPolicyAppleSSL = @"1.2.840.113635.100.1.3";
+/* Wide-gamut and HDR colour spaces (10.11-10.14) that Chromium names for CALayer colours and
+ * IOSurfaces when it composites on the GPU: 10.6 gets sRGB (or linear RGB) for each. */
+EXPORT NSString *const kCGColorSpaceExtendedSRGB = @"kCGColorSpaceSRGB";
+EXPORT NSString *const kCGColorSpaceDisplayP3 = @"kCGColorSpaceSRGB";
+EXPORT NSString *const kCGColorSpaceITUR_2020_PQ = @"kCGColorSpaceSRGB";
+EXPORT NSString *const kCGColorSpaceITUR_2020_HLG = @"kCGColorSpaceSRGB";
+EXPORT NSString *const kCGColorSpaceExtendedLinearSRGB = @"kCGColorSpaceGenericRGBLinear";
 K(kCMFormatDescriptionColorPrimaries_DCI_P3) K(kCMFormatDescriptionColorPrimaries_ITU_R_2020)
 K(kCMFormatDescriptionColorPrimaries_P3_D65) K(kCMFormatDescriptionExtension_ContentLightLevelInfo)
 K(kCMFormatDescriptionExtension_Depth) K(kCMFormatDescriptionExtension_FormatName)

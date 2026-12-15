@@ -1,6 +1,24 @@
 /* libsnow: C functions from CoreText, Security, LaunchServices and CoreMedia that 10.6 lacks. */
 #include "snow.h"
 
+/* ---------------- IOSurface, CoreVideo ---------------- */
+/* 10.9. Chromium's GPU process sets IOSurfaces volatile and non-volatile as it recycles them.
+ * 10.6 never purges one, so the old state is always "non-volatile" (0): nothing was lost. */
+EXPORT int IOSurfaceSetPurgeable(void *surface, uint32_t newState, uint32_t *oldState) {
+  (void)surface; (void)newState;
+  if (oldState) *oldState = 0;
+  return 0;
+}
+/* 12.0 names for CVBufferGetAttachment. */
+extern CFTypeRef CVBufferGetAttachment(void *buffer, CFStringRef key, uint32_t *mode);
+EXPORT CFTypeRef CVBufferCopyAttachment(void *buffer, CFStringRef key, uint32_t *mode) {
+  CFTypeRef v = CVBufferGetAttachment(buffer, key, mode);
+  return v ? CFRetain(v) : NULL;
+}
+EXPORT Boolean CVBufferHasAttachment(void *buffer, CFStringRef key) {
+  return CVBufferGetAttachment(buffer, key, NULL) != NULL;
+}
+
 /* ---------------- CoreText ---------------- */
 /* 10.7. Skia draws every glyph through this. Same result via CGContextShowGlyphsAtPositions. */
 EXPORT void CTFontDrawGlyphs(CTFontRef font, const CGGlyph glyphs[], const CGPoint positions[],

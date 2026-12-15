@@ -7,9 +7,13 @@
 - Camera (AVFoundation capture on QTKit) and microphone (CoreAudio global-scope stream fix)
 - Integrated title bar: tab strip with the traffic lights, window dragging from the tab strip
 - Sandbox: Chromium's Seatbelt profiles on 10.6's libsandbox (audio service excepted)
+- GPU: raster, compositing and WebGL 1 on the graphics card (ANGLE on OpenGL 2.1), on by default
 
 ## Next
-1. **GPU.** Try ANGLE's OpenGL backend on 10.6's GL 2.1 (Radeon 6490M/6750M in the 2011 MBP).
+1. **GPU on other cards.** Only the Radeon HD 6750M has been tried: Intel HD 3000 (the same
+   MacBook Pro on its integrated card), GeForce 9400M/320M, GMA X3100. Video frames in
+   IOSurfaces (`--disable-gpu-memory-buffer-video-frames` avoids them) come out black:
+   find out why, it would save a copy per frame.
 2. **Audio service sandbox.** A 10.6 profile that tolerates in-process HAL plug-ins, or run
    CoreAudio device I/O in the browser process.
 3. **Saved passwords.** "Encryption is not available": look at the keychain path.

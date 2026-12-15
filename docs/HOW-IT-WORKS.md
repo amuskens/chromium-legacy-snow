@@ -52,6 +52,36 @@ It builds with clang + ld64.lld against `.tbd` stubs generated from the 10.6 bin
 
 `tools/verify_app.py` re-checks that every non-weak import resolves on 10.6 + libsnow.
 
+### GPU
+
+Five things stood between Chromium and the graphics card on 10.6. All were found on the
+MacBook Pro by starting a second instance with `--remote-debugging-port` and reading
+`SystemInfo.getInfo` (the data behind chrome://gpu) over the DevTools protocol.
+
+1. **Chromium Legacy forces software.** Its `ChromeMain` appends `--disable-gpu-compositing`
+   below 10.10 and `--use-gl=angle --use-angle=swiftshader-webgl` below 10.8, after the user's
+   switches, so they always won. `fix_availability.py` makes both version checks pass; the
+   launcher now makes the choice.
+2. **ANGLE asks for an OpenGL 3.2 Core profile**, which 10.6's CGL doesn't know.
+   `fix_angle_cgl.py` asks for an accelerated legacy (2.1) context instead.
+3. **ANGLE reports zero fragment uniforms.** Below OpenGL 4.1 without
+   `GL_ARB_ES2_compatibility`, `GenerateCaps` derives `maxFragmentUniformVectors` from a
+   value it has not queried yet, so Skia's shaders were all rejected. `fix_angle_cgl.py`
+   rewrites the final clamp to use the driver's number.
+4. **Weak imports used without a null check** in the GPU process: `kCGColorSpaceExtendedSRGB`
+   and its relatives (a null dereference in `CARendererLayerTree`) and `IOSurfaceSetPurgeable`
+   (dyld abort on first call). libsnow supplies them.
+5. **No picture.** Chromium normally puts the GPU process's layer tree in a `CAContext` and
+   shows it in the browser with a `CALayerHost`. 10.6 has both classes, but its window server
+   doesn't host one process's context in another's window (a two-process PyObjC test showed
+   the same empty layer). An IOSurface as a `CALayer`'s contents does display on 10.6, and
+   Chromium has that path for when the remote API is missing: `ui::RemoteLayerAPISupported()`
+   is patched to return false, so each frame arrives as one IOSurface.
+
+Video frames in IOSurface-backed buffers came out black ("Failed to create the yuv promise
+sk image"); the launcher passes `--disable-gpu-memory-buffer-video-frames`, and frames are
+uploaded as ordinary textures.
+
 ## 4. Testing
 
 Tested by pushing builds to a 2011 MacBook Pro (10.6.8) with the Wrightly bridge, launching,

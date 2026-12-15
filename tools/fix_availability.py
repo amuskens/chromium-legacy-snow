@@ -10,13 +10,28 @@ has its 5-byte call replaced by  mov $1,%eax  (same length).
 SITES
   BrowserNonClientFrameViewMac::GetBoundsForTabStripRegion  10.10: leave room for the traffic
       lights at the leading edge of the tab strip (libsnow/titlebar.c puts them there).
+  ChromeMain  Chromium Legacy appends --disable-gpu-compositing below 10.10 and
+      --use-gl=angle --use-angle=swiftshader-webgl below 10.8, after the user's switches, so
+      the GPU could never be turned on. Both checks pass; the launcher (make_app.py) passes
+      the same switches unless CHROMIUM_SNOW_GPU=1. Only the first 10.8 check in ChromeMain is
+      touched: the second one guards SetUpMissingMethods(), which 10.6 still needs.
+
+RETURNS: functions made to return a constant (xor %eax,%eax; ret)
+  ui::RemoteLayerAPISupported -> false. With it true, the GPU process puts its layer tree in a
+      CAContext made with contextWithCGSConnection:options: and the browser shows it with a
+      CALayerHost. 10.6 has both classes, but its window server doesn't host another
+      process's context: the window stays empty. With it false Chromium sends each frame as an
+      IOSurface and the browser sets it as a CALayer's contents, which 10.6 does display.
 usage: fix_availability.py <Chromium Framework> [--dry]"""
 import struct, sys
 from macho import MachO, read_file
 from fix_gs_tsd import text_range
 
-SITES = [('__ZNK28BrowserNonClientFrameViewMac26GetBoundsForTabStripRegionERKN3gfx4SizeE', 10)]
+SITES = [('__ZNK28BrowserNonClientFrameViewMac26GetBoundsForTabStripRegionERKN3gfx4SizeE', 10),
+         ('_ChromeMain', 10), ('_ChromeMain', 8)]
 MOV_EAX_1 = b'\xb8\x01\x00\x00\x00'
+RETURNS = [('__ZN2ui23RemoteLayerAPISupportedEv', 0)]
+RET_0 = b'\x31\xc0\xc3'
 
 def symbols(m, wanted):
     out = {}
@@ -34,7 +49,7 @@ def symbols(m, wanted):
 def fix(path, dry=False):
     m = MachO(path)
     r = text_range(m)
-    syms = symbols(m, [s for s, _ in SITES])
+    syms = symbols(m, [s for s, _ in SITES + RETURNS])
     if not r or not syms: return []
     lo, hi, addr = r
     d = bytearray(read_file(path))
@@ -48,9 +63,16 @@ def fix(path, dry=False):
         call = i + len(pat)
         if d[call] == 0xe8:
             if not dry: d[call:call+5] = MOV_EAX_1
-            done.append(name)
+            done.append('10.%d in %s' % (minor, name))
         elif d[call:call+5] == MOV_EAX_1:
-            done.append(name + ' (already)')
+            done.append('10.%d in %s (already)' % (minor, name))
+    for name, value in RETURNS:
+        if name not in syms: continue
+        fo = lo + (syms[name] - addr)
+        if d[fo:fo+3] == RET_0: done.append('returns %d: %s (already)' % (value, name))
+        elif d[fo] == 0x55:                       # push %rbp: the unpatched prologue
+            if not dry: d[fo:fo+3] = RET_0
+            done.append('returns %d: %s' % (value, name))
     if done and not dry:
         open(path, 'wb').write(d)
     return done
