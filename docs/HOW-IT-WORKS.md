@@ -28,7 +28,8 @@ guards. The 10.7 ones it can't guard (Lion was its floor) are implemented in `sh
 | `titlebar.c` | The 10.10 full-size content view on 10.6's `NSThemeFrame` for Chromium's `BrowserWindowFrame`: content rect = frame, no title string, traffic lights centred in the tab strip and kept above the layer-backed content (the frame view becomes layer-backed), `-[NSWindow performWindowDragWithEvent:]`, and dragging from the tab strip by asking Chromium's window host `GetIsDraggableBackgroundAt` (vtable slot `0xa8`). Also adds `_resizeDirectionForMouseLocation:` (10.7), which Chromium's frame view calls on every click. |
 | `sandbox.c` | `sandbox_init_with_parameters` (10.7) from 10.6's libsandbox; a correct `sandbox_set_param` (10.6's grows its array in bytes, not pointers, and corrupts the heap); a 4-field profile for `sandbox_apply`; and a compile wrapper that adapts profiles to 10.6: unbound filters → match-nothing, unbound operations → harmless operation with match-nothing filters, `subpath` without trailing slash, shm-name/socket-domain filters removed, allow rules 10.6 rejects dropped, libsnow's fileport sockets allowed. The audio profile is replaced by `(allow default)` unless `SNOW_SANDBOX_AUDIO=1`. |
 | `frameworks.c` | `CTFontDrawGlyphs` via `CGContextShowGlyphsAtPositions`, web-font descriptors from data, Security and LaunchServices fallbacks, CoreMedia stubs. |
-| `compat.m` | Stub classes (NSPopover, NSDraggingItem, CIDetector, AVCapture*), string constants, 10.7 methods added at load (only where 10.6 doesn't respond), NSColorSpaceColor component accessors, private AppKit hooks Chromium swizzles, child-window ordering fix. |
+| `dragging.m` | Drags started by Chromium's views (location icon, bookmarks, links and files dragged from the browser UI): `NSDraggingItem` and `-[NSView beginDraggingSessionWithItems:event:source:]` (10.7) on 10.6's `-dragImage:at:offset:event:pasteboard:source:slideBack:`. A session object is the 10.6 drag source and forwards to Chromium's 10.7 `NSDraggingSource` methods. See *Drag and drop* below. |
+| `compat.m` | Stub classes (NSPopover, CIDetector, AVCapture*), string constants, 10.7 methods added at load (only where 10.6 doesn't respond), NSColorSpaceColor component accessors, private AppKit hooks Chromium swizzles, child-window ordering fix. |
 
 It builds with clang + ld64.lld against `.tbd` stubs generated from the 10.6 binaries
 (`tools/gen_tbd.py`), so it links two-level against the real system libraries.
@@ -49,6 +50,12 @@ It builds with clang + ld64.lld against `.tbd` stubs generated from the 10.6 bin
 `tools/fix_availability.py` turns the `@available(macOS 10.10)` check in
 `BrowserNonClientFrameViewMac::GetBoundsForTabStripRegion` into "true" (the call becomes
 `mov $1,%eax`), so the tab strip leaves room for the traffic lights.
+
+`tools/fix_dragdrop.py` fixes a null-pointer write in Chromium Legacy:
+`OSExchangeDataProviderMac::GetURLs` passes `titles = nil` to `URLsAndTitlesFromPasteboard`,
+which stores the titles unconditionally. Any drag carrying a URL over the tab strip or toolbar
+(`BrowserRootView::OnDragEntered`) crashed the browser. `xor %edx,%edx` becomes
+`push %rsp; pop %rdx`, so the titles land in a stack slot of GetURLs that it zeroes before use.
 
 `tools/verify_app.py` re-checks that every non-weak import resolves on 10.6 + libsnow.
 
@@ -90,6 +97,38 @@ Video frames in IOSurface-backed buffers came out black ("Failed to create the y
 sk image"); the launcher passes `--disable-gpu-memory-buffer-video-frames`, and frames are
 uploaded as ordinary textures.
 
+### Drag and drop
+
+Drags *out of web pages* (links, images, selected text) don't use the 10.7 API in Chromium
+Legacy: its `WebDragSource` is the older one built on `-[NSWindow dragImage:...]`, and its
+`WebContentsViewCocoa` is a 10.6-style `NSDraggingDestination`, so dropping text, links and
+files *into* pages works with 10.6's AppKit as it is. Dragging a tab out of the strip and
+back moves windows itself and doesn't use drag and drop.
+
+What needed libsnow is the browser UI's own drags (`views::DragDropClientMac`), which call
+`-[NSView beginDraggingSessionWithItems:event:source:]`:
+
+- The pasteboard writers are written to the drag pasteboard before the drag, with their data.
+  Types that were only promised through an `NSPasteboardItem` data provider were invisible to
+  10.6 drag destinations (none of Chromium's windows reacted). The Pasteboard Manager's file
+  promises are still left to the provider, because asking for them writes the file.
+- 10.6's `dragImage:` is synchronous. `DragDropClientMac` starts a nested `base::RunLoop`
+  after `beginDraggingSession...` returns and quits it in `draggingSession:endedAtPoint:...`,
+  so libsnow delivers that callback from the run loop after the drag. Starting the drag itself
+  from a timer instead did not work: the drag ended at once without reaching any window.
+- `draggingSourceOperationMaskForLocal:` asks the 10.7 source, but takes Move and Delete out of
+  the mask for other applications: views answers `NSDragOperationEvery`, and the 10.6 Finder
+  *moved* a file when a `file://` page's location icon was dropped on a folder.
+
+Checked on the MacBook Pro with synthetic mouse drags (`CGEventPost`), a test page logging the
+DOM drag events, and small PyObjC windows as an outside drag source and destination: a link,
+an image, selected text and the location icon dropped into a page, a text field, the address
+bar and the tab strip (opens a tab); files dropped into a page and on `<input type=file>`
+(`DataTransfer.files`, `change` event); links, images, text and the location icon dragged to
+another application and to the Finder (a `.webloc`, the image file, a text clipping, a copy of
+the page's file); a tab torn off into its own window and dropped back. `SNOW_DND_LOG=1` logs
+the drags libsnow runs and what the browser's drag destinations answer.
+
 ## 4. Testing
 
 Tested by pushing builds to a 2011 MacBook Pro (10.6.8) with the Wrightly bridge, launching,
@@ -107,3 +146,4 @@ crashes one at a time:
 9. Microphone silent → the audio sync socket died in flight (10.6 unix-socket GC) → keep the fileport transfer open until acknowledged
 10. Integrated title bar crashed in `_initContent` → CGRect returns need `objc_msgSend_stret`; `addSubview:positioned:` on an existing subview mis-indexes on 10.6
 11. Sandboxed helpers: heap corruption → 10.6 `sandbox_set_param` bug; profile errors → the compile wrapper above; audio service aborting in the Digidesign HAL plug-in → audio service unsandboxed
+12. Link dragged over the tab strip crashed in `URLsAndTitlesFromPasteboard` → `fix_dragdrop.py`; drags from the location icon reached no window → pasteboard data written eagerly

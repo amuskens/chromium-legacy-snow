@@ -1,28 +1,25 @@
-/* libsnow: drag and drop sources on Mac OS X 10.6.
+/* libsnow: drag sources on Mac OS X 10.6.
  *
- * Chromium starts every drag with 10.7's -[NSView beginDraggingSessionWithItems:event:source:]
- * and NSDraggingItem, and its sources implement the 10.7 NSDraggingSource protocol
- * (draggingSession:sourceOperationMaskForDraggingContext:, ...:endedAtPoint:operation:).
- * 10.6 has only -[NSView dragImage:at:offset:event:pasteboard:source:slideBack:] and the
- * informal source methods (draggingSourceOperationMaskForLocal:, draggedImage:endedAt:...).
+ * Chromium's views (the location icon, bookmarks, the tab strip's link drags...) start a drag
+ * with 10.7's -[NSView beginDraggingSessionWithItems:event:source:] and NSDraggingItem, and
+ * implement the 10.7 NSDraggingSource protocol (draggingSession:sourceOperationMask...,
+ * draggingSession:endedAtPoint:operation:). 10.6 has -[NSView dragImage:at:offset:event:
+ * pasteboard:source:slideBack:] and the informal source methods (draggingSourceOperationMask-
+ * ForLocal:, draggedImage:endedAt:operation:...). Drags out of web pages don't come here:
+ * Chromium Legacy kept the older WebDragSource, which already uses -dragImage:.
  *
- * This file supplies NSDraggingItem and the NSView method. The method writes the items to
- * the drag pasteboard and returns a session object at once; the drag itself runs from a
- * zero-delay timer on the next pass of the run loop, because 10.6's dragImage: is
- * synchronous (it tracks the mouse in a nested loop) and Chromium expects an asynchronous
- * session:
- *   - views::DragDropClientMac spins a nested base::RunLoop *after* beginDragging... returns
- *     and quits it from draggingSession:endedAtPoint:operation:. A synchronous drag would end
- *     before the loop starts, and the loop would never quit.
- *   - a web page's drag starts inside a task (the renderer's StartDragging message); a native
- *     nested loop inside a task runs no other tasks, so the renderer would never hear about
- *     the drag moving over a page. From a timer, the nested loop runs outside any task.
- * The session object is the 10.6 drag source and forwards to Chromium's 10.7 source.
- *
- * Pasteboard writers are wrapped in NSPasteboardItems with a data provider, so their data is
- * produced only when a destination asks for it (10.6's -writeObjects: would ask a plain
- * NSPasteboardWriting object for every type at once, including the file promise that writes
- * the file when an image is dropped in the Finder). */
+ * This file supplies NSDraggingItem and the NSView method:
+ *   - the items' pasteboard writers are written to the drag pasteboard. Data is written at
+ *     once: 10.6's drag destinations do not see types only promised through an
+ *     NSPasteboardItem data provider (none of Chromium's windows accepted such a drag). Only
+ *     the Pasteboard Manager's file promises stay lazy, since asking for them writes the file;
+ *   - a SnowDraggingSession is the 10.6 drag source and forwards to Chromium's 10.7 source;
+ *   - the drag runs at once: 10.6's -dragImage: is synchronous (a nested tracking loop), as it
+ *     was when called from -mouseDragged:. Starting it later from a timer did not work (the
+ *     drag ended at once). views::DragDropClientMac spins a nested base::RunLoop *after*
+ *     beginDragging... returns and quits it from draggingSession:endedAtPoint:operation:, so
+ *     that callback is delivered from the run loop after the drag, not from inside it.
+ * SNOW_DND_LOG=1 logs the drags and what the browser's drag destinations answer. */
 #include "snow.h"
 typedef signed char BOOL;
 typedef long NSInteger;
@@ -68,7 +65,9 @@ extern id_t NSEventTrackingRunLoopMode, NSModalPanelRunLoopMode;  /* AppKit */
 - (void)dragImage:(id)img at:(NSPoint)p offset:(NSSize)o event:(id)e pasteboard:(id)pb
            source:(id)src slideBack:(BOOL)slide;
 - (void)performSelector:(SEL)s withObject:(id)o afterDelay:(double)d inModes:(id)modes;
-+ (NSPoint)mouseLocation; - (BOOL)hasPrefix:(id)p; - (void)pasteboard:(id)pb item:(id)it provideDataForType:(id)t; - (const char *)UTF8String; + (NSUInteger)pressedMouseButtons; + (id)sharedApplication; - (NSUInteger)currentEventType; - (NSPoint)draggingLocation;
++ (NSPoint)mouseLocation; - (NSPoint)draggingLocation;
+- (BOOL)hasPrefix:(id)p; - (const char *)UTF8String;
+- (void)pasteboard:(id)pb item:(id)it provideDataForType:(id)t;
 + (id)defaultCenter; - (void)addObserver:(id)o selector:(SEL)s name:(id)n object:(id)obj;
 - (id)item; - (NSRect)draggingFrame; - (id)snowContents;
 - (NSDragOperation)draggingSession:(id)s sourceOperationMaskForDraggingContext:(NSInteger)c;
@@ -119,7 +118,7 @@ EXPORT_CLASS @interface NSDraggingItem : NSObject {
 }
 @end
 
-/* ---------------- lazy pasteboard provider ---------------- */
+/* ---------------- pasteboard data from an NSPasteboardWriting object ---------------- */
 EXPORT_CLASS @interface SnowPasteboardProvider : NSObject { id _writer; } @end
 @implementation SnowPasteboardProvider
 - (id)initWithWriter:(id)w { if ((self = [super init])) _writer = [w retain]; return self; }
@@ -136,7 +135,7 @@ EXPORT_CLASS @interface SnowPasteboardProvider : NSObject { id _writer; } @end
 @end
 
 /* Providers and items of the last drag stay alive until the next one: a destination in
-   another process (the Finder) may ask for promised data after the drag has ended. */
+   another process (the Finder) may ask for a promised file after the drag has ended. */
 static id g_keep;
 
 /* ---------------- the session: 10.6 drag source ---------------- */
@@ -145,10 +144,6 @@ EXPORT_CLASS @interface SnowDraggingSession : NSObject {
   BOOL animates; NSInteger formation; NSInteger leader;
   NSPoint endPoint; NSDragOperation endOp;
 } @end
-@interface NSObject (SnowCurrentEvent) - (id)currentEvent; - (NSUInteger)type; @end
-@implementation NSObject (SnowCurrentEventType)
-- (NSUInteger)currentEventType { id e = [self currentEvent]; return e ? [e type] : 0; }
-@end
 @implementation SnowDraggingSession
 /* NSDraggingSession (10.7) */
 - (id)draggingPasteboard { return pasteboard; }
@@ -168,9 +163,14 @@ EXPORT_CLASS @interface SnowDraggingSession : NSObject {
 /* 10.6 informal NSDraggingSource, forwarded to the 10.7 source */
 - (NSDragOperation)draggingSourceOperationMaskForLocal:(BOOL)local {
   if (![source respondsToSelector:@selector(draggingSession:sourceOperationMaskForDraggingContext:)])
-    return local ? 0xffffffffffffffffUL : 1 /* copy */;
+    return local ? 0xffffffffffffffffUL : 1 /* Copy */;
   /* NSDraggingContextOutsideApplication = 0, WithinApplication = 1 */
-  return [source draggingSession:self sourceOperationMaskForDraggingContext:local ? 1 : 0];
+  NSDragOperation op = [source draggingSession:self sourceOperationMaskForDraggingContext:local ? 1 : 0];
+  /* Views answers NSDragOperationEvery. Another application must not move or delete what
+     Chromium drags: the 10.6 Finder moved the file when a file:// page's location icon was
+     dropped in a folder. */
+  if (!local && (op & (1 | 2 | 4))) op &= ~(NSDragOperation)(16 | 32);   /* Move, Delete */
+  return op;
 }
 - (void)draggedImage:(id)img beganAt:(NSPoint)p {
   (void)img;
@@ -239,9 +239,7 @@ EXPORT_CLASS @interface SnowDraggingSession : NSObject {
   /* dragImage:at: wants the image's lower-left corner in the view's coordinates. */
   NSPoint at = f.origin;
   if ([view isFlipped]) at.y += f.size.height;
-  dlog("libsnow: drag begins, image at %.0f,%.0f", at.x, at.y);
-  dlog(", buttons %.0f, current event type %.0f\n", (double)[C("NSEvent") pressedMouseButtons],
-       (double)[[C("NSApplication") sharedApplication] currentEventType]);
+  dlog("libsnow: drag begins, image at %.0f,%.0f\n", at.x, at.y);
   NSSize zero = {0, 0};
   [view dragImage:img at:at offset:zero event:event pasteboard:pasteboard source:self slideBack:animates];
 }
@@ -312,7 +310,7 @@ extern void *method_getImplementation(void *);
 extern void *method_setImplementation(void *, void *);
 extern const char *class_getName(Class_t);
 extern Class_t class_getSuperclass(Class_t);
-extern const char *sel_getName(SEL_t);
+extern const char *sel_getName(SEL);
 #define NLOG 16
 static struct { const char *cls, *sel; IMP_t orig; } logged[NLOG];
 static NSUInteger dest_log(id self, SEL cmd, id info, int k) {
@@ -321,7 +319,7 @@ static NSUInteger dest_log(id self, SEL cmd, id info, int k) {
   NSUInteger r = ((NSUInteger (*)(id, SEL, id))logged[k].orig)(self, cmd, info);
   char buf[256];
   int n = snprintf(buf, sizeof buf, "libsnow: dnd %s %s at %.0f,%.0f -> %lu\n",
-                   class_getName((Class_t)object_getClass((id_t)self)), sel_getName((SEL_t)cmd), p.x, p.y, r);
+                   class_getName((Class_t)object_getClass((id_t)self)), sel_getName(cmd), p.x, p.y, r);
   if (n > 0) write(2, buf, (size_t)n);
   return r;
 }
