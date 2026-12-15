@@ -28,7 +28,8 @@ guards. The 10.7 ones it can't guard (Lion was its floor) are implemented in `sh
 | `titlebar.c` | The 10.10 full-size content view on 10.6's `NSThemeFrame` for Chromium's `BrowserWindowFrame`: content rect = frame, no title string, traffic lights centred in the tab strip and kept above the layer-backed content (the frame view becomes layer-backed), `-[NSWindow performWindowDragWithEvent:]`, and dragging from the tab strip by asking Chromium's window host `GetIsDraggableBackgroundAt` (host and vtable slot read from Info.plist, see 3.). Also adds `_resizeDirectionForMouseLocation:` (10.7), which Chromium's frame view calls on every click. |
 | `sandbox.c` | `sandbox_init_with_parameters` (10.7) from 10.6's libsandbox; a correct `sandbox_set_param` (10.6's grows its array in bytes, not pointers, and corrupts the heap); a 4-field profile for `sandbox_apply`; and a compile wrapper that adapts profiles to 10.6: unbound filters → match-nothing, unbound operations → harmless operation with match-nothing filters, `subpath` without trailing slash, shm-name/socket-domain filters removed, allow rules 10.6 rejects dropped, libsnow's fileport sockets allowed. The audio profile also allows `mach-lookup` of `com.apple.SecurityServer` and `com.apple.CoreServices.coreservicesd`, for HAL plug-ins that check in with LaunchServices; `SNOW_SANDBOX_AUDIO=0` replaces it with `(allow default)`. |
 | `frameworks.c` | `CTFontDrawGlyphs` via `CGContextShowGlyphsAtPositions`, `CTFontCopyVariationAxesInternal`, web-font descriptors from data, Security and LaunchServices fallbacks, CoreMedia stubs. |
-| `compat.m` | Stub classes (NSPopover, NSDraggingItem, CIDetector, AVCapture*), string constants, 10.7 methods added at load (only where 10.6 doesn't respond), NSColorSpaceColor component accessors, private AppKit hooks Chromium swizzles, child-window ordering fix. |
+| `dragging.m` | Drags started by Chromium's views (location icon, bookmarks, links and files dragged from the browser UI): `NSDraggingItem` and `-[NSView beginDraggingSessionWithItems:event:source:]` (10.7) on 10.6's `-dragImage:at:offset:event:pasteboard:source:slideBack:`. A session object is the 10.6 drag source and forwards to Chromium's 10.7 `NSDraggingSource` methods. See *Drag and drop* below. |
+| `compat.m` | Stub classes (NSPopover, CIDetector, AVCapture*), string constants, 10.7 methods added at load (only where 10.6 doesn't respond), NSColorSpaceColor component accessors, private AppKit hooks Chromium swizzles, child-window ordering fix. |
 
 It builds with clang + ld64.lld against `.tbd` stubs generated from the 10.6 binaries
 (`tools/gen_tbd.py`), so it links two-level against the real system libraries.
@@ -52,6 +53,12 @@ It builds with clang + ld64.lld against `.tbd` stubs generated from the 10.6 bin
 
 `tools/find_offsets.py` finds the two C++ layout values `titlebar.c` needs (see 2.) and
 `make_app.py` writes them to the app's Info.plist (`SnowWindowHostOffset`, `SnowDraggableSlot`).
+
+`tools/fix_dragdrop.py` fixes a null-pointer write in Chromium Legacy:
+`OSExchangeDataProviderMac::GetURLs` passes `titles = nil` to `URLsAndTitlesFromPasteboard`,
+which stores the titles unconditionally. Any drag carrying a URL over the tab strip or toolbar
+(`BrowserRootView::OnDragEntered`) crashed the browser. `xor %edx,%edx` becomes
+`push %rsp; pop %rdx`, so the titles land in a stack slot of GetURLs that it zeroes before use.
 
 `tools/verify_app.py` re-checks that every non-weak import resolves on 10.6 + libsnow.
 
@@ -111,6 +118,38 @@ MacBook Pro by starting a second instance with `--remote-debugging-port` and rea
    2 dropped of 1550 against 1 and 23. So the GPU process does about 15–20% less work per
    frame (no upload); the renderer, which now writes into the IOSurface, does a little more.
 
+### Drag and drop
+
+Drags *out of web pages* (links, images, selected text) don't use the 10.7 API in Chromium
+Legacy: its `WebDragSource` is the older one built on `-[NSWindow dragImage:...]`, and its
+`WebContentsViewCocoa` is a 10.6-style `NSDraggingDestination`, so dropping text, links and
+files *into* pages works with 10.6's AppKit as it is. Dragging a tab out of the strip and
+back moves windows itself and doesn't use drag and drop.
+
+What needed libsnow is the browser UI's own drags (`views::DragDropClientMac`), which call
+`-[NSView beginDraggingSessionWithItems:event:source:]`:
+
+- The pasteboard writers are written to the drag pasteboard before the drag, with their data.
+  Types that were only promised through an `NSPasteboardItem` data provider were invisible to
+  10.6 drag destinations (none of Chromium's windows reacted). The Pasteboard Manager's file
+  promises are still left to the provider, because asking for them writes the file.
+- 10.6's `dragImage:` is synchronous. `DragDropClientMac` starts a nested `base::RunLoop`
+  after `beginDraggingSession...` returns and quits it in `draggingSession:endedAtPoint:...`,
+  so libsnow delivers that callback from the run loop after the drag. Starting the drag itself
+  from a timer instead did not work: the drag ended at once without reaching any window.
+- `draggingSourceOperationMaskForLocal:` asks the 10.7 source, but takes Move and Delete out of
+  the mask for other applications: views answers `NSDragOperationEvery`, and the 10.6 Finder
+  *moved* a file when a `file://` page's location icon was dropped on a folder.
+
+Checked on the MacBook Pro with synthetic mouse drags (`CGEventPost`), a test page logging the
+DOM drag events, and small PyObjC windows as an outside drag source and destination: a link,
+an image, selected text and the location icon dropped into a page, a text field, the address
+bar and the tab strip (opens a tab); files dropped into a page and on `<input type=file>`
+(`DataTransfer.files`, `change` event); links, images, text and the location icon dragged to
+another application and to the Finder (a `.webloc`, the image file, a text clipping, a copy of
+the page's file); a tab torn off into its own window and dropped back. `SNOW_DND_LOG=1` logs
+the drags libsnow runs and what the browser's drag destinations answer.
+
 ## 4. Builds
 
 `tools/builds.py` lists the Chromium Legacy releases the project knows (download URL, output
@@ -160,3 +199,4 @@ crashes one at a time:
 11. Sandboxed helpers: heap corruption → 10.6 `sandbox_set_param` bug; profile errors → the compile wrapper above; audio service aborting in the Digidesign HAL plug-in → audio service unsandboxed (until 12)
 12. Sandboxed audio service: no sound, renderer logged `fileport_makefd failed` → the sandbox denied creating the fileport socket (`deny file-write* /private/tmp/libsnow-fp-…`), so the audio sync sockets never reached the renderer; the server is now started before the sandbox. Then the Digidesign plug-in's `GetCurrentProcess()` aborted in `GetOurLSSessionIDInit()` (`deny mach-lookup com.apple.SecurityServer`, then `com.apple.CoreServices.coreservicesd`) → those two lookups allowed. Checked on the MacBook Pro with the Digidesign driver loaded in the sandboxed process: WebAudio and `<audio>` playback (the output device runs exactly while the page plays), microphone capture, no crash; the remaining denials (window server lookups, a preferences write, `sysctl-write` from `sysctlbyname`) are harmless
 13. `/tmp/libsnow-fp-*` sockets piled up (never unlinked) → cleanup at exit and at start
+14. Link dragged over the tab strip crashed in `URLsAndTitlesFromPasteboard` → `fix_dragdrop.py`; drags from the location icon reached no window → pasteboard data written eagerly

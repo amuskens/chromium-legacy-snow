@@ -8,6 +8,7 @@ from patch_macho import patch
 from fix_gs_tsd import fix as fix_gs
 from fix_availability import fix as fix_avail
 from fix_angle_cgl import fix as fix_angle
+from fix_dragdrop import fix as fix_dnd
 from strip_signature import strip as strip_sig
 from find_offsets import find as find_offsets
 import builds
@@ -79,6 +80,8 @@ for p in sorted(machos):
     for name in fix_avail(p):
         print('%-28s check patched: %s' % (os.path.basename(p)[:28], name[:70]))
         found['avail'].append(name)
+    for name in fix_dnd(p):
+        print('%-28s drag and drop: %s' % (os.path.basename(p)[:28], name))
     # every patch above breaks the signature; an app that fails its signature check can't
     # add keychain items on 10.6 (no Safe Storage key: "Encryption is not available")
     if strip_sig(p): nsig += 1

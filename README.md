@@ -19,7 +19,7 @@ release for 10.7 Lion and makes its binaries load on 10.6:
    for CoreMedia/AVFoundation, Lion-era Objective-C methods (backing scale, scroll phases,
    window/screen conversion…), `syscall()` emulation for per-thread `chdir`, cross-process
    fileports, camera capture on QTKit, a CoreAudio fix, the 10.10-style integrated title bar,
-   and Chromium's Seatbelt sandbox on 10.6's `libsandbox`.
+   10.7 drag sessions on 10.6's `dragImage:`, and Chromium's Seatbelt sandbox on 10.6's `libsandbox`.
 2. **`tools/patch_macho.py`** rewrites each binary's bind tables so the missing symbols resolve
    in `libsnow`, points the CoreMedia/AVFoundation links at it, and lowers version
    requirements 10.6 can't meet.
@@ -30,9 +30,11 @@ release for 10.7 Lion and makes its binaries load on 10.6:
    systems, and frames reach the window as IOSurfaces (see GPU below).
 5. **`tools/fix_angle_cgl.py`** lets ANGLE's OpenGL backend start on 10.6's OpenGL 2.1 and
    fixes a limit it computes wrongly there.
-6. **`tools/strip_signature.py`** removes the (now broken) code signature from every patched
+6. **`tools/fix_dragdrop.py`** fixes a crash in Chromium Legacy's drag code (a link dragged over the
+   tab strip or toolbar).
+7. **`tools/strip_signature.py`** removes the (now broken) code signature from every patched
    binary, so the keychain accepts Chromium as an unsigned app and saved passwords work.
-7. **`tools/make_app.py`** assembles the app, sets `LSMinimumSystemVersion` to 10.6 and adds a
+8. **`tools/make_app.py`** assembles the app, sets `LSMinimumSystemVersion` to 10.6 and adds a
    launcher with the flags 10.6 needs.
 
 See `docs/HOW-IT-WORKS.md` for detail and `docs/gap-report.txt` for the measured gap.
@@ -106,9 +108,10 @@ missing and warns when one differs from what was recorded for that build.
 
 - GPU mode has WebGL 1 only, and has been tried on one graphics card (Radeon HD 6750M).
 - No hardware video decoding.
-- Drag-and-drop of tabs/links (`NSDraggingSession` is 10.7) does nothing.
 - In full screen the View menu's "Enter Full Screen" item stays disabled (seen with 127);
   leave full screen with Control-Command-F, or Esc for a page's full screen.
+- Drag and drop has been tried with synthetic mouse drags on one machine (see `docs/HOW-IT-WORKS.md`);
+  dragging bookmarks has not been tried.
 
 `docs/ROADMAP.md` has the next steps.
 
