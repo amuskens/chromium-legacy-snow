@@ -8,6 +8,8 @@
 - Integrated title bar: tab strip with the traffic lights, window dragging from the tab strip
 - Sandbox: Chromium's Seatbelt profiles on 10.6's libsandbox (audio service excepted)
 - GPU: raster, compositing and WebGL 1 on the graphics card (ANGLE on OpenGL 2.1), on by default
+- Full screen (windows and HTML5 video) with 10.6 presentation options
+- Saved passwords: binaries left unsigned so the keychain accepts Chromium's Safe Storage key
 
 ## Next
 1. **GPU on other cards.** Only the Radeon HD 6750M has been tried: Intel HD 3000 (the same
@@ -16,7 +18,6 @@
    find out why, it would save a copy per frame.
 2. **Audio service sandbox.** A 10.6 profile that tolerates in-process HAL plug-ins, or run
    CoreAudio device I/O in the browser process.
-3. **Saved passwords.** "Encryption is not available": look at the keychain path.
-4. **Drag and drop** with the 10.6 `dragImage:` API; **full screen** via 10.6 presentation options.
-5. **Newer Chromium Legacy builds**: re-run `gap.py` and `objcsel.py` and extend libsnow; the
+3. **Drag and drop** with the 10.6 `dragImage:` API.
+4. **Newer Chromium Legacy builds**: re-run `gap.py` and `objcsel.py` and extend libsnow; the
    offsets in `titlebar.c` (window host vtable) and `fix_availability.py` are per build.

@@ -7,6 +7,7 @@ from patch_macho import patch
 from fix_gs_tsd import fix as fix_gs
 from fix_availability import fix as fix_avail
 from fix_angle_cgl import fix as fix_angle
+from strip_signature import strip as strip_sig
 
 src, outdir, libsnow, sl, gapj = sys.argv[1:6]
 app = os.path.join(outdir, 'Chromium.app')
@@ -50,6 +51,7 @@ for root, dirs, files in os.walk(C):
         if os.path.islink(p) or fn == 'libsnow.dylib' or os.path.getsize(p) < 10000: continue
         with open(p, 'rb') as fh:
             if fh.read(4) == b'\xcf\xfa\xed\xfe': machos.append(p)
+nsig = 0
 for p in sorted(machos):
     rel = os.path.relpath(snow_dst, os.path.dirname(os.path.realpath(p)))
     try:
@@ -61,9 +63,14 @@ for p in sorted(machos):
     if n: print('%-28s fixed %d inlined %%gs TSD reads for 10.6' % (os.path.basename(p)[:28], n))
     for name in fix_avail(p):
         print('%-28s check patched: %s' % (os.path.basename(p)[:28], name[:70]))
+    # every patch above breaks the signature; an app that fails its signature check can't
+    # add keychain items on 10.6 (no Safe Storage key: "Encryption is not available")
+    if strip_sig(p): nsig += 1
     if os.path.basename(p) == 'libGLESv2.dylib':
         for what in fix_angle(p):
             print('%-28s ANGLE on OpenGL 2.1: %s' % (os.path.basename(p), what))
+
+print('signatures removed from %d binaries' % nsig)
 
 # Info.plists: allow 10.6
 for pl in [os.path.join(C, 'Info.plist')] + glob.glob(os.path.join(fw, 'Helpers', '*.app', 'Contents', 'Info.plist')) \

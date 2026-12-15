@@ -52,6 +52,14 @@ It builds with clang + ld64.lld against `.tbd` stubs generated from the 10.6 bin
 
 `tools/verify_app.py` re-checks that every non-weak import resolves on 10.6 + libsnow.
 
+`tools/strip_signature.py` removes `LC_CODE_SIGNATURE` from every patched binary. The patches
+break Chromium Legacy's signatures ("code or signature modified"), and on 10.6 a process
+whose signature fails to verify can't add keychain items: `SecKeychainAddGenericPassword`
+for "Chromium Safe Storage" failed silently (its log line is debug-only), OSCrypt had no key,
+and the password manager reported "Encryption is not available". Unsigned, Chromium is
+identified by its path like any old app; the key is created and cookies and passwords are
+stored encrypted (`v10`).
+
 ### GPU
 
 Five things stood between Chromium and the graphics card on 10.6. All were found on the

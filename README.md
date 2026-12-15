@@ -30,7 +30,9 @@ release for 10.7 Lion and makes its binaries load on 10.6:
    systems, and frames reach the window as IOSurfaces (see GPU below).
 5. **`tools/fix_angle_cgl.py`** lets ANGLE's OpenGL backend start on 10.6's OpenGL 2.1 and
    fixes a limit it computes wrongly there.
-6. **`tools/make_app.py`** assembles the app, sets `LSMinimumSystemVersion` to 10.6 and adds a
+6. **`tools/strip_signature.py`** removes the (now broken) code signature from every patched
+   binary, so the keychain accepts Chromium as an unsigned app and saved passwords work.
+7. **`tools/make_app.py`** assembles the app, sets `LSMinimumSystemVersion` to 10.6 and adds a
    launcher with the flags 10.6 needs.
 
 See `docs/HOW-IT-WORKS.md` for detail and `docs/gap-report.txt` for the measured gap.
@@ -69,6 +71,10 @@ on 10.6 CoreAudio loads audio drivers' HAL plug-ins into that process and some (
 Digidesign's) need LaunchServices and the window server. Still experimental: don't rely on it
 for banking or anything sensitive.
 
+**Saved passwords.** Passwords and cookies are encrypted with a key Chromium keeps in your
+login keychain as "Chromium Safe Storage". Because the app is unsigned, 10.6 may ask once
+after an update whether Chromium may use that key: choose Always Allow.
+
 ## Building
 
 Any machine with Python 3 and an LLVM release (clang + ld64.lld). No macOS SDK.
@@ -88,7 +94,6 @@ app, checks every import resolves on 10.6, and writes `out/Chromium-Snow-<versio
 - The audio service is not sandboxed (see above).
 - Drag-and-drop of tabs/links (`NSDraggingSession` is 10.7) does nothing.
 - Full-screen mode (10.7) does nothing.
-- "Encryption is not available" for saved passwords (keychain access to investigate).
 
 `docs/ROADMAP.md` has the next steps.
 
