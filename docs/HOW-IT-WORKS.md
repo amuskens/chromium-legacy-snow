@@ -5,7 +5,7 @@
 `tools/gap.py` reads every Mach-O in the Chromium Legacy app (`tools/macho.py` parses load
 commands, dyld bind/lazy-bind opcodes and export tries) and checks each import against the
 real 10.6.8 binaries, following re-exports through the umbrella frameworks. Result for
-124.0.6367.207.1 (`docs/gap-report.txt`):
+124.0.6367.207.1 (`docs/gap-report.txt`; for 127 see section 4):
 
 - 2 hard-linked frameworks that 10.6 doesn't have: CoreMedia, AVFoundation
 - 67 non-weak symbols 10.6 doesn't export
@@ -21,13 +21,13 @@ guards. The 10.7 ones it can't guard (Lion was its floor) are implemented in `sh
 |------|------|
 | `tlv.c`, `tlv_x86_64.s` | Thread-local variables. 10.6's dyld leaves every TLV descriptor bound to `_tlv_bootstrap`; libsnow's version sets up the image (pthread key, template from `__thread_data`/`__thread_bss`), rewrites its descriptors to a fast thunk, and implements `_tlv_atexit`. The thunks preserve all registers, as the compiler expects. |
 | `objc_arc.c` | `objc_retain`/`release`/`autorelease`/pool push-pop etc. Zeroing weak references use an associated "sentinel" object that clears the `__weak` slots when the target is deallocated. |
-| `libc.c` | `strnlen`, `wcsdup`, `arc4random_buf`, `getsectiondata`, `abort_report_np`, sandbox stubs, `posix_spawn` helpers, `syscall()` (emulates `__pthread_chdir`/`__pthread_fchdir`), SIGSYS → ignored, `mach_error_string` that never returns NULL. |
+| `libc.c` | `strnlen`, `wcsdup`, `arc4random_buf`, `getentropy`, `aligned_alloc`, `getsectiondata`, `abort_report_np`, sandbox stubs, `posix_spawn` helpers, `syscall()` (emulates `__pthread_chdir`/`__pthread_fchdir`), SIGSYS → ignored, `mach_error_string` that never returns NULL. |
 | `fileport.c` | Fileports across processes. `fileport_makeport` keeps a dup of the fd under a new Mach receive right in a port set served by a thread. `fileport_makefd` in another process sends a request to that port, gets the owner's pid and a one-time token, connects to the owner's `/tmp/libsnow-fp-<uid>-<pid>` socket and receives the fd with SCM_RIGHTS. The owner keeps the fd open until the receiver acknowledges, so 10.6's unix-socket garbage collector can't discard an in-flight socket (the audio sync socket). The server is started (socket bound) before a sandbox is applied, since a sandboxed process can't create the socket file. Socket files are cleaned up: the owner unlinks its own at exit, every process removes those of dead pids when it starts its server, and the browser also removes its children's at exit (most children end with `_exit` or a signal). |
 | `avcapture.m` | The AVFoundation capture classes Chromium uses, on QTKit: devices, formats, session, input, video data output. Frames arrive as stand-in sample buffers that libsnow's CoreMedia functions read. |
 | `coreaudio.c` | 10.6 answers `'who?'` for a device's stream list in the global scope; the wrapper combines the input- and output-scope answers. |
-| `titlebar.c` | The 10.10 full-size content view on 10.6's `NSThemeFrame` for Chromium's `BrowserWindowFrame`: content rect = frame, no title string, traffic lights centred in the tab strip and kept above the layer-backed content (the frame view becomes layer-backed), `-[NSWindow performWindowDragWithEvent:]`, and dragging from the tab strip by asking Chromium's window host `GetIsDraggableBackgroundAt` (vtable slot `0xa8`). Also adds `_resizeDirectionForMouseLocation:` (10.7), which Chromium's frame view calls on every click. |
+| `titlebar.c` | The 10.10 full-size content view on 10.6's `NSThemeFrame` for Chromium's `BrowserWindowFrame`: content rect = frame, no title string, traffic lights centred in the tab strip and kept above the layer-backed content (the frame view becomes layer-backed), `-[NSWindow performWindowDragWithEvent:]`, and dragging from the tab strip by asking Chromium's window host `GetIsDraggableBackgroundAt` (host and vtable slot read from Info.plist, see 3.). Also adds `_resizeDirectionForMouseLocation:` (10.7), which Chromium's frame view calls on every click. |
 | `sandbox.c` | `sandbox_init_with_parameters` (10.7) from 10.6's libsandbox; a correct `sandbox_set_param` (10.6's grows its array in bytes, not pointers, and corrupts the heap); a 4-field profile for `sandbox_apply`; and a compile wrapper that adapts profiles to 10.6: unbound filters → match-nothing, unbound operations → harmless operation with match-nothing filters, `subpath` without trailing slash, shm-name/socket-domain filters removed, allow rules 10.6 rejects dropped, libsnow's fileport sockets allowed. The audio profile also allows `mach-lookup` of `com.apple.SecurityServer` and `com.apple.CoreServices.coreservicesd`, for HAL plug-ins that check in with LaunchServices; `SNOW_SANDBOX_AUDIO=0` replaces it with `(allow default)`. |
-| `frameworks.c` | `CTFontDrawGlyphs` via `CGContextShowGlyphsAtPositions`, web-font descriptors from data, Security and LaunchServices fallbacks, CoreMedia stubs. |
+| `frameworks.c` | `CTFontDrawGlyphs` via `CGContextShowGlyphsAtPositions`, `CTFontCopyVariationAxesInternal`, web-font descriptors from data, Security and LaunchServices fallbacks, CoreMedia stubs. |
 | `compat.m` | Stub classes (NSPopover, NSDraggingItem, CIDetector, AVCapture*), string constants, 10.7 methods added at load (only where 10.6 doesn't respond), NSColorSpaceColor component accessors, private AppKit hooks Chromium swizzles, child-window ordering fix. |
 
 It builds with clang + ld64.lld against `.tbd` stubs generated from the 10.6 binaries
@@ -49,6 +49,9 @@ It builds with clang + ld64.lld against `.tbd` stubs generated from the 10.6 bin
 `tools/fix_availability.py` turns the `@available(macOS 10.10)` check in
 `BrowserNonClientFrameViewMac::GetBoundsForTabStripRegion` into "true" (the call becomes
 `mov $1,%eax`), so the tab strip leaves room for the traffic lights.
+
+`tools/find_offsets.py` finds the two C++ layout values `titlebar.c` needs (see 2.) and
+`make_app.py` writes them to the app's Info.plist (`SnowWindowHostOffset`, `SnowDraggableSlot`).
 
 `tools/verify_app.py` re-checks that every non-weak import resolves on 10.6 + libsnow.
 
@@ -90,7 +93,37 @@ Video frames in IOSurface-backed buffers came out black ("Failed to create the y
 sk image"); the launcher passes `--disable-gpu-memory-buffer-video-frames`, and frames are
 uploaded as ordinary textures.
 
-## 4. Testing
+## 4. Builds
+
+`tools/builds.py` lists the Chromium Legacy releases the project knows (download URL, output
+name, and what was found in each when it was last verified); `./build.sh ... 127` builds the
+other one. Nothing in the patching is an absolute address:
+
+| Patch | Found by |
+|-------|----------|
+| bind redirections | `gap.py` on the build: every non-weak import 10.6 lacks, every weak one libsnow exports, plus the 10.6 functions libsnow wraps |
+| `%gs` TSD reads | instruction pattern over `__text` (30 sites in 124, 59 in 127) |
+| availability checks, `RemoteLayerAPISupported` | function symbol, then the `__isPlatformVersionAtLeast` call / prologue inside it |
+| ANGLE CGL attributes | `DisplayCGL::initialize` symbol, then every `movl $0x63/$0x3200, <mem>` it contains, decoded (124 stores through the vector's end pointer, 127 through a stack temporary) |
+| ANGLE fragment uniform clamp | `GenerateCaps` symbol, then a pattern with the caps register as a wildcard (`%r12` in 124, `%rbx` in 127) |
+| window host offset, `GetIsDraggableBackgroundAt` slot | `NativeWidgetNSWindowBridge`'s constructor (where it stores its 3rd argument) and the mojom interface's vtable (where the method's default implementation sits): 0x40 and 0xa8 in both builds |
+
+`make_app.py` fails if a required site is not found and warns when a value differs from
+`builds.py`.
+
+**127.0.6494.0** (build 1303823, 2024-05-29, the newest Chromium Legacy build; still
+`LSMinimumSystemVersion` 10.7). Against 124 its gap (`docs/gap-report-127.0.6494.0.txt`) has two
+new hard imports, both in libsnow now: `getentropy` (10.12; 124 checked for it, 127 calls it from
+`base::RandBytes`, PartitionAlloc and BoringSSL, so libsnow reads a `/dev/urandom` descriptor it
+opens before any sandbox) and the private `CTFontCopyVariationAxesInternal` (blink, for variable
+fonts; the public `CTFontCopyVariationAxes` returns the same). New weak imports used without a
+check: `aligned_alloc` (Dawn) and `kSecAttrAccessible`/`kSecAttrAccessibleWhenUnlocked`
+(passkey enclave code), also supplied. Five more selectors unknown on 10.6
+(`docs/selectors-unknown-on-10.6-127.0.6494.0.txt`: ScreenCaptureKit, CoreML, NSWorkspace and
+notification APIs of macOS 11+); none was reached in the tests, so libsnow adds none.
+Everything else (patch sites, sandbox profiles, the window host layout) carried over.
+
+## 5. Testing
 
 Tested by pushing builds to a 2011 MacBook Pro (10.6.8) with the Wrightly bridge, launching,
 reading `~/Library/Logs/ChromiumSnow.log` and `~/Library/Logs/DiagnosticReports`, and fixing

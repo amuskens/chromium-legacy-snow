@@ -39,6 +39,11 @@ EXPORT NSString *const AVMediaTypeMuxed = @"muxx";
 EXPORT NSString *const kODAttributeTypeMetaRecordName = @"dsAttrTypeStandard:AppleMetaRecordName";
 EXPORT NSString *const kSecPolicyOid = @"SecPolicyOid";
 EXPORT NSString *const kSecPolicyAppleSSL = @"1.2.840.113635.100.1.3";
+/* Keychain item accessibility (10.9; weak in Chromium 127's passkey enclave code, which puts
+ * them in a query without a null check). The values are the attribute's real names; 10.6's
+ * keychain doesn't know them and fails the query, which that code handles. */
+EXPORT NSString *const kSecAttrAccessible = @"pdmn";
+EXPORT NSString *const kSecAttrAccessibleWhenUnlocked = @"ak";
 /* Wide-gamut and HDR colour spaces (10.11-10.14) that Chromium names for CALayer colours and
  * IOSurfaces when it composites on the GPU: 10.6 gets sRGB (or linear RGB) for each. */
 EXPORT NSString *const kCGColorSpaceExtendedSRGB = @"kCGColorSpaceSRGB";

@@ -1,6 +1,6 @@
 # chromium-legacy-snow
 
-Chromium 124 on **Mac OS X 10.6.8 Snow Leopard** (Intel, 64-bit).
+Chromium 124 (and 127) on **Mac OS X 10.6.8 Snow Leopard** (Intel, 64-bit).
 
 It runs. On a 2011 MacBook Pro with 10.6.8 it starts, browses HTTPS sites (Wikipedia,
 Hacker News, andersmuskens.art) and renders modern pages, fonts and images. It runs
@@ -39,7 +39,8 @@ See `docs/HOW-IT-WORKS.md` for detail and `docs/gap-report.txt` for the measured
 
 ## Running
 
-Unpack `Chromium-Snow-124.0.6367.207.1.tar.gz` and open `Chromium.app`. The launcher starts
+Unpack `Chromium-Snow-124.0.6367.207.1.tar.gz` (or `Chromium-Snow-127.0.6494.0.tar.gz`) and
+open `Chromium.app`. The launcher starts
 Chromium with the switches 10.6 needs and logs to `~/Library/Logs/ChromiumSnow.log`.
 
 | Setting | Effect |
@@ -82,19 +83,32 @@ after an update whether Chromium may use that key: choose Always Allow.
 Any machine with Python 3 and an LLVM release (clang + ld64.lld). No macOS SDK.
 
 ```sh
-./build.sh /path/to/llvm/bin /path/to/sl-libs
+./build.sh /path/to/llvm/bin /path/to/sl-libs [124|127]
 ```
 
 `sl-libs` holds copies of the 10.6.8 binaries in `tools/sl-libs.txt` (Apple's, so they are not
 in this repo). The script downloads the Chromium Legacy release, builds `libsnow`, patches the
 app, checks every import resolves on 10.6, and writes `out/Chromium-Snow-<version>.tar.gz`.
+`VENDOR=<dir>` keeps the downloaded releases elsewhere than `./vendor`.
+
+The third argument picks the Chromium Legacy build (`tools/builds.py`):
+
+| Build | Chromium | |
+|-------|----------|-|
+| `124` (default) | 124.0.6367.207, the last stable release for 10.7 | everything above |
+| `127` | 127.0.6494.0, build 1303823 of 2024-05-29: the newest Chromium Legacy build (a trunk snapshot of the `master.lion` branch, not a stable branch) | tested on the same MacBook Pro: browsing, multi-process + sandbox, GPU compositing and WebGL 1, H.264 (YouTube too), title bar and dragging, full screen, saved passwords |
+
+Every patch site is found in the binaries by symbol and instruction pattern, so a new build
+usually needs only an entry in `tools/builds.py`; `make_app.py` stops if a required site is
+missing and warns when one differs from what was recorded for that build.
 
 ## Known issues
 
 - GPU mode has WebGL 1 only, and has been tried on one graphics card (Radeon HD 6750M).
 - No hardware video decoding.
 - Drag-and-drop of tabs/links (`NSDraggingSession` is 10.7) does nothing.
-- Full-screen mode (10.7) does nothing.
+- In full screen the View menu's "Enter Full Screen" item stays disabled (seen with 127);
+  leave full screen with Control-Command-F, or Esc for a page's full screen.
 
 `docs/ROADMAP.md` has the next steps.
 

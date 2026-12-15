@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Build Chromium-Snow.app from a Chromium Legacy release.
-usage: make_app.py <vendor Chromium.app> <out dir> <libsnow.dylib> <10.6 lib dir> <gap.json>"""
+usage: make_app.py <vendor Chromium.app> <out dir> <libsnow.dylib> <10.6 lib dir> <gap.json> [build]
+<build> is a version from builds.py; its expected patch sites are checked (default: the 124 build)."""
 import os, sys, json, glob, shutil, struct, plistlib, tarfile, stat
 from macho import MachO
 from patch_macho import patch
@@ -8,8 +9,13 @@ from fix_gs_tsd import fix as fix_gs
 from fix_availability import fix as fix_avail
 from fix_angle_cgl import fix as fix_angle
 from strip_signature import strip as strip_sig
+from find_offsets import find as find_offsets
+import builds
 
 src, outdir, libsnow, sl, gapj = sys.argv[1:6]
+build, binfo = builds.get(sys.argv[6] if len(sys.argv) > 6 else builds.DEFAULT)
+expect = binfo['expect']
+problems = []      # required patch sites not found: the app would not work on 10.6
 app = os.path.join(outdir, 'Chromium.app')
 if os.path.exists(app):
     sys.exit('remove %s first (deletion is off in this folder; use a new out dir)' % app)
@@ -26,19 +32,25 @@ for f in glob.glob(sl + '/*'):
             if cmd == 0xd: sl_compat[m.install_name] = struct.unpack('<I', m.d[off+20:off+24])[0]
     except Exception: pass
 
-redirect = {g['sym'] for g in json.load(open(gapj)) if g['kind'] == 'HARD'}
+# What binds to libsnow, derived from the gap report of this build:
+#  - every non-weak import 10.6 lacks (gap.py 'HARD'; verify_app.py fails if libsnow lacks one);
+#  - every weak import 10.6 lacks that libsnow exports: Chromium uses some without a null check
+#    (124: kCGColorSpaceExtendedSRGB & co. and IOSurfaceSetPurgeable in the GPU compositor;
+#    127 adds aligned_alloc in Dawn and kSecAttrAccessible in the passkey enclave code), and
+#    where libsnow implements one it is meant to be used;
+#  - the 10.6 functions libsnow wraps (below).
+gap = json.load(open(gapj))
+snow_exports = set(MachO(libsnow).exports())
+redirect = {g['sym'] for g in gap if g['kind'] == 'HARD'}
+redirect |= {g['sym'] for g in gap if g['kind'] != 'HARD' and g['sym'] in snow_exports}
 redirect.update({'_posix_spawnattr_setflags', '_syscall', '_mach_error_string', '_fileport_makeport', '_fileport_makefd',
                  # 10.6 CoreAudio answers 'who?' for global-scope stream lists; libsnow fixes it
                  '_AudioObjectGetPropertyData', '_AudioObjectGetPropertyDataSize', '_AudioObjectHasProperty',
                  # 10.6 libsandbox: compile with 10.6 substitutions, 4-field profile for apply
                  '_sandbox_compile_string', '_sandbox_apply',
                  # 10.6 sandbox_set_param overruns its array (realloc in bytes, not pointers)
-                 '_sandbox_create_params', '_sandbox_set_param', '_sandbox_free_params',
-                 # weak imports that Chromium's GPU compositor reads without a null check
-                 '_kCGColorSpaceExtendedSRGB', '_kCGColorSpaceDisplayP3', '_kCGColorSpaceITUR_2020_PQ',
-                 '_kCGColorSpaceITUR_2020_HLG', '_kCGColorSpaceExtendedLinearSRGB',
-                 # weak functions it calls on the same paths
-                 '_IOSurfaceSetPurgeable', '_CVBufferCopyAttachment', '_CVBufferHasAttachment'})
+                 '_sandbox_create_params', '_sandbox_set_param', '_sandbox_free_params'})
+print('build %s (Chromium %s): %d symbols bind to libsnow' % (build, binfo['chromium'], len(redirect)))
 
 fw = os.path.realpath(os.path.join(C, 'Frameworks', 'Chromium Framework.framework', 'Versions', 'Current'))
 snow_dst = os.path.join(fw, 'Libraries', 'libsnow.dylib')
@@ -52,6 +64,8 @@ for root, dirs, files in os.walk(C):
         with open(p, 'rb') as fh:
             if fh.read(4) == b'\xcf\xfa\xed\xfe': machos.append(p)
 nsig = 0
+fw_bin = os.path.join(fw, 'Chromium Framework')
+found = {'avail': [], 'angle': [], 'gs_tsd': 0}
 for p in sorted(machos):
     rel = os.path.relpath(snow_dst, os.path.dirname(os.path.realpath(p)))
     try:
@@ -61,16 +75,38 @@ for p in sorted(machos):
         print('%-28s SKIPPED: %s' % (os.path.basename(p)[:28], e))
     n = len(fix_gs(p))
     if n: print('%-28s fixed %d inlined %%gs TSD reads for 10.6' % (os.path.basename(p)[:28], n))
+    if os.path.realpath(p) == os.path.realpath(fw_bin): found['gs_tsd'] = n
     for name in fix_avail(p):
         print('%-28s check patched: %s' % (os.path.basename(p)[:28], name[:70]))
+        found['avail'].append(name)
     # every patch above breaks the signature; an app that fails its signature check can't
     # add keychain items on 10.6 (no Safe Storage key: "Encryption is not available")
     if strip_sig(p): nsig += 1
     if os.path.basename(p) == 'libGLESv2.dylib':
         for what in fix_angle(p):
             print('%-28s ANGLE on OpenGL 2.1: %s' % (os.path.basename(p), what))
+            found['angle'].append(what)
 
 print('signatures removed from %d binaries' % nsig)
+
+# Every patch site is found by symbol + pattern; check they all were, and compare with what
+# builds.py recorded for this build.
+for want in ('GetBoundsForTabStripRegion', '10.10 in _ChromeMain', '10.8 in _ChromeMain', 'RemoteLayerAPISupported'):
+    if not any(want in x for x in found['avail']):
+        problems.append('availability/return patch not found: ' + want)
+for want in ('3.2 Core profile', 'fragment uniform limit'):
+    if not any(want in x for x in found['angle']):
+        problems.append('ANGLE patch not found: ' + want + ' (GPU mode would fail; software mode still works)')
+if found['gs_tsd'] != expect.get('gs_tsd', found['gs_tsd']):
+    print('WARNING: %d %%gs TSD reads patched in the framework, %d expected for %s: check fix_gs_tsd.py'
+          % (found['gs_tsd'], expect['gs_tsd'], build))
+offsets = find_offsets(fw_bin)
+for k, v in offsets.items():
+    print('%-28s %s = %s' % ('Chromium Framework', k, hex(v) if v is not None else 'NOT FOUND'))
+    if v is None:
+        print('WARNING: %s not found: dragging the window by the tab strip is off' % k)
+    elif k in expect and v != expect[k]:
+        print('WARNING: %s is %#x, builds.py expects %#x for %s' % (k, v, expect[k], build))
 
 # Info.plists: allow 10.6
 for pl in [os.path.join(C, 'Info.plist')] + glob.glob(os.path.join(fw, 'Helpers', '*.app', 'Contents', 'Info.plist')) \
@@ -82,6 +118,10 @@ for pl in [os.path.join(C, 'Info.plist')] + glob.glob(os.path.join(fw, 'Helpers'
     if pl == os.path.join(C, 'Info.plist'):
         d['CFBundleName'] = 'Chromium'
         d['CFBundleExecutable'] = 'Chromium-Snow'
+        # read by libsnow/titlebar.c (0 = unknown: no dragging by the tab strip)
+        d['SnowWindowHostOffset'] = offsets['host_offset'] or 0
+        d['SnowDraggableSlot'] = offsets['draggable_slot'] or 0
+        d['SnowChromiumLegacyBuild'] = build
     with open(pl, 'wb') as fh: plistlib.dump(d, fh, fmt=plistlib.FMT_XML)
 
 # YouTube: prefer H.264 (cheap to decode in software) over VP9/AV1
@@ -126,4 +166,7 @@ EXT="--load-extension=$DIR/../Resources/snow-youtube-h264"
 exec "$DIR/Chromium" $GPU "$EXT" --enable-logging=stderr --v=0 $CHROMIUM_SNOW_FLAGS "$@" >> "$LOG" 2>&1
 ''')
 os.chmod(launcher, 0o755)
+if problems:
+    for x in problems: print('ERROR:', x)
+    sys.exit('%s built, but %d required patch site(s) were not found in %s' % (app, len(problems), build))
 print('app ready:', app)
