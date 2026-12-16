@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """Build Chromium-Snow.app from a Chromium Legacy release.
-usage: make_app.py <vendor Chromium.app> <out dir> <libsnow.dylib> <10.6 lib dir> <gap.json> [build]
-<build> is a version from builds.py; its expected patch sites are checked (default: the 124 build)."""
+usage: make_app.py <vendor Chromium.app> <out dir> <libsnow.dylib> <10.6 lib dir> <gap.json> [build] [emoji font dir]
+<build> is a version from builds.py; its expected patch sites are checked (default: the 124 build).
+<emoji font dir> holds NotoEmoji.ttf and OFL.txt (build.sh downloads them); without it pages
+show empty boxes for emoji on 10.6."""
 import os, sys, json, glob, shutil, struct, plistlib, tarfile, stat
 from macho import MachO
 from patch_macho import patch
@@ -10,12 +12,14 @@ from fix_availability import fix as fix_avail
 from fix_angle_cgl import fix as fix_angle
 from fix_dragdrop import fix as fix_dnd
 from fix_features import fix as fix_feat
+from static_font import make_static
 from strip_signature import strip as strip_sig
 from find_offsets import find as find_offsets
 import builds
 
 src, outdir, libsnow, sl, gapj = sys.argv[1:6]
 build, binfo = builds.get(sys.argv[6] if len(sys.argv) > 6 else builds.DEFAULT)
+emoji_dir = sys.argv[7] if len(sys.argv) > 7 else None
 expect = binfo['expect']
 problems = []      # required patch sites not found: the app would not work on 10.6
 app = os.path.join(outdir, 'Chromium.app')
@@ -132,6 +136,18 @@ for pl in [os.path.join(C, 'Info.plist')] + glob.glob(os.path.join(fw, 'Helpers'
         d['SnowDraggableSlot'] = offsets['draggable_slot'] or 0
         d['SnowChromiumLegacyBuild'] = build
     with open(pl, 'wb') as fh: plistlib.dump(d, fh, fmt=plistlib.FMT_XML)
+
+# Emoji: 10.6 has no emoji font; libsnow registers this one at start (frameworks.c)
+if emoji_dir and os.path.exists(os.path.join(emoji_dir, 'NotoEmoji.ttf')):
+    dst = os.path.join(fw, 'Resources', 'snow-emoji')
+    os.makedirs(dst, exist_ok=True)
+    # static: 10.6's FontParser crashes copying a font with variations (see static_font.py)
+    with open(os.path.join(emoji_dir, 'NotoEmoji.ttf'), 'rb') as fh: font = make_static(fh.read())
+    with open(os.path.join(dst, 'NotoEmoji.ttf'), 'wb') as fh: fh.write(font)
+    shutil.copy2(os.path.join(emoji_dir, 'OFL.txt'), os.path.join(dst, 'OFL.txt'))
+    print('emoji font: Noto Emoji (static, %d bytes) in Resources/snow-emoji' % len(font))
+else:
+    print('WARNING: no emoji font given: pages will show empty boxes for emoji on 10.6')
 
 # YouTube: prefer H.264 (cheap to decode in software) over VP9/AV1
 ext_src = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'extensions', 'youtube-h264')
