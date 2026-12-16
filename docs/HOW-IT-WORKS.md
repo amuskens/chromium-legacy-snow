@@ -118,6 +118,27 @@ MacBook Pro by starting a second instance with `--remote-debugging-port` and rea
    2 dropped of 1550 against 1 and 23. So the GPU process does about 15–20% less work per
    frame (no upload); the renderer, which now writes into the IOSurface, does a little more.
 
+7. **Which graphics card.** On a MacBook Pro with two GPUs, 10.6 moves the display to the
+   discrete one as soon as any process makes an accelerated OpenGL context, *with or without*
+   `kCGLPFAAllowOfflineRenderers`, or a Core Animation layer (checked with a PyObjC window,
+   layer-backed view and bare CGL context on the 2011 MacBook Pro, Radeon HD 6750M + Intel HD
+   3000, automatic switching). `NSSupportsAutomaticGraphicsSwitching` only exists from 10.7.
+   Chromium's windows are built from layers even in software mode, so on such a Mac it always
+   runs on the discrete card; the display goes back to the integrated one within seconds of
+   quitting. (Screen Sharing / Remote Management and the CDB test agent's screen capture hold
+   the discrete card too.)
+
+8. **Hardware video decoding.** 10.6.3+ has one H.264 decoder API, VideoDecodeAcceleration
+   (`VDADecoderCreate`); Chromium uses VideoToolbox (10.8). On the MacBook Pro VDA answers
+   -12470 (`kVDADecoderHardwareNotSupportedErr`) on both the Radeon HD 6750M and the Intel HD
+   3000, for a 720p High-profile stream, with any output format; on 10.6 it is only known to
+   work on NVIDIA GeForce 9400M/320M/GT 330M. So video is decoded by FFmpeg. What helps
+   instead: the bundled YouTube extension asks for H.264 at no more than 30 frames a second
+   (1080p60 dropped 44% of its frames, 720p24 drops about 2%). Profiling the renderer during
+   playback found H.264 decoding a small part of its time (2–13%); more goes to malloc/free
+   (Chromium Legacy does not use PartitionAlloc as malloc, so every allocation goes through
+   10.6's szone), IPC and the media pipeline.
+
 ### Drag and drop
 
 Drags *out of web pages* (links, images, selected text) don't use the 10.7 API in Chromium

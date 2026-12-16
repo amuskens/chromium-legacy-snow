@@ -18,8 +18,12 @@
   links dragged over the tab strip; drags in and out of pages, files from other apps, tab tear-off
 
 ## Next
-1. **GPU on other cards.** Only the Radeon HD 6750M has been tried: Intel HD 3000 (the same
-   MacBook Pro on its integrated card), GeForce 9400M/320M, GMA X3100. Video frames in
+1. **GPU on other cards.** Only the Radeon HD 6750M has been tried. On a two-GPU MacBook Pro
+   10.6 always switches to the discrete card for Chromium (HOW-IT-WORKS, GPU 7), so the Intel
+   HD 3000 can only be tried with the switch forced (gfxCardStatus); GeForce 9400M/320M and
+   GMA X3100 Macs are untried. On a 9400M/320M Mac, hardware H.264 decoding through 10.6's
+   VideoDecodeAcceleration may be possible (GPU 8): it would mean VideoToolbox's decompression
+   session on top of VDADecoder in libsnow. Video frames in
    IOSurfaces need `GL_ARB_texture_rg` (see HOW-IT-WORKS, GPU 6): check each driver has it,
    or pass `--disable-gpu-memory-buffer-video-frames` where it doesn't.
 2. **Audio drivers.** The audio sandbox was tested with the Digidesign driver installed but no

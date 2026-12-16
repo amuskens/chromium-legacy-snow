@@ -107,7 +107,8 @@ missing and warns when one differs from what was recorded for that build.
 ## Known issues
 
 - GPU mode has WebGL 1 only, and has been tried on one graphics card (Radeon HD 6750M).
-- No hardware video decoding.
+- No hardware video decoding: 10.6's decoder API refuses the Radeon HD 6750M and the Intel HD
+  3000 (it is only known to work on some NVIDIA cards). Video is decoded in software.
 - In full screen the View menu's "Enter Full Screen" item stays disabled (seen with 127);
   leave full screen with Control-Command-F, or Esc for a page's full screen.
 - Drag and drop has been tried with synthetic mouse drags on one machine (see `docs/HOW-IT-WORKS.md`);
