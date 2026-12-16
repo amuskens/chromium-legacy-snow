@@ -9,6 +9,7 @@ from fix_gs_tsd import fix as fix_gs
 from fix_availability import fix as fix_avail
 from fix_angle_cgl import fix as fix_angle
 from fix_dragdrop import fix as fix_dnd
+from fix_features import fix as fix_feat
 from strip_signature import strip as strip_sig
 from find_offsets import find as find_offsets
 import builds
@@ -66,7 +67,7 @@ for root, dirs, files in os.walk(C):
             if fh.read(4) == b'\xcf\xfa\xed\xfe': machos.append(p)
 nsig = 0
 fw_bin = os.path.join(fw, 'Chromium Framework')
-found = {'avail': [], 'angle': [], 'gs_tsd': 0}
+found = {'avail': [], 'angle': [], 'gs_tsd': 0, 'features': []}
 for p in sorted(machos):
     rel = os.path.relpath(snow_dst, os.path.dirname(os.path.realpath(p)))
     try:
@@ -82,6 +83,9 @@ for p in sorted(machos):
         found['avail'].append(name)
     for name in fix_dnd(p):
         print('%-28s drag and drop: %s' % (os.path.basename(p)[:28], name))
+    for name in fix_feat(p):
+        print('%-28s feature: %s' % (os.path.basename(p)[:28], name))
+        found['features'].append(name)
     # every patch above breaks the signature; an app that fails its signature check can't
     # add keychain items on 10.6 (no Safe Storage key: "Encryption is not available")
     if strip_sig(p): nsig += 1
@@ -103,6 +107,8 @@ for want in ('3.2 Core profile', 'fragment uniform limit'):
 if found['gs_tsd'] != expect.get('gs_tsd', found['gs_tsd']):
     print('WARNING: %d %%gs TSD reads patched in the framework, %d expected for %s: check fix_gs_tsd.py'
           % (found['gs_tsd'], expect['gs_tsd'], build))
+if not any('SystemNotifications' in x for x in found['features']):
+    print('WARNING: SystemNotifications feature not found: web notifications will not appear (see fix_features.py)')
 offsets = find_offsets(fw_bin)
 for k, v in offsets.items():
     print('%-28s %s = %s' % ('Chromium Framework', k, hex(v) if v is not None else 'NOT FOUND'))
