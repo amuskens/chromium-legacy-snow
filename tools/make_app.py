@@ -9,6 +9,7 @@ from fix_gs_tsd import fix as fix_gs
 from fix_availability import fix as fix_avail
 from fix_angle_cgl import fix as fix_angle
 from fix_dragdrop import fix as fix_dnd
+from fix_hsts import fix as fix_hsts
 from strip_signature import strip as strip_sig
 from find_offsets import find as find_offsets
 import builds
@@ -79,7 +80,7 @@ for root, dirs, files in os.walk(C):
             if fh.read(4) == b'\xcf\xfa\xed\xfe': machos.append(p)
 nsig = 0
 fw_bin = os.path.join(fw, 'Chromium Framework')
-found = {'avail': [], 'angle': [], 'gs_tsd': 0}
+found = {'avail': [], 'angle': [], 'gs_tsd': 0, 'hsts': []}
 for p in sorted(machos):
     rel = os.path.relpath(snow_dst, os.path.dirname(os.path.realpath(p)))
     try:
@@ -95,6 +96,9 @@ for p in sorted(machos):
         found['avail'].append(name)
     for name in fix_dnd(p):
         print('%-28s drag and drop: %s' % (os.path.basename(p)[:28], name))
+    for name in fix_hsts(p):
+        print('%-28s HSTS preload: %s' % (os.path.basename(p)[:28], name))
+        found['hsts'].append(name)
     # every patch above breaks the signature; an app that fails its signature check can't
     # add keychain items on 10.6 (no Safe Storage key: "Encryption is not available")
     if strip_sig(p): nsig += 1
@@ -111,6 +115,8 @@ for want in ('GetBoundsForTabStripRegion', '10.10 in _ChromeMain', '10.8 in _Chr
              'base::LaunchProcess (POSIX_SPAWN_CLOEXEC_DEFAULT)'):
     if not any(want in x for x in found['avail']):
         problems.append('availability/return patch not found: ' + want)
+if not found['hsts']:
+    problems.append('HSTS preload patch not found (fix_hsts.py): http:// to preloaded sites would not be upgraded')
 for want in ('3.2 Core profile', 'fragment uniform limit'):
     if not any(want in x for x in found['angle']):
         problems.append('ANGLE patch not found: ' + want + ' (GPU mode would fail; software mode still works)')
