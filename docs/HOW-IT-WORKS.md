@@ -28,9 +28,9 @@ guards. The 10.7 ones it can't guard (Lion was its floor) are implemented in `sh
 | `coreaudio.c` | 10.6 answers `'who?'` for a device's stream list in the global scope; the wrapper combines the input- and output-scope answers. |
 | `titlebar.c` | The 10.10 full-size content view on 10.6's `NSThemeFrame` for Chromium's `BrowserWindowFrame`: content rect = frame, no title string, traffic lights centred in the tab strip and kept above the layer-backed content (the frame view becomes layer-backed), `-[NSWindow performWindowDragWithEvent:]`, and dragging from the tab strip by asking Chromium's window host `GetIsDraggableBackgroundAt` (host and vtable slot read from Info.plist, see 3.). Also adds `_resizeDirectionForMouseLocation:` (10.7), which Chromium's frame view calls on every click. |
 | `sandbox.c` | `sandbox_init_with_parameters` (10.7) from 10.6's libsandbox; a correct `sandbox_set_param` (10.6's grows its array in bytes, not pointers, and corrupts the heap); a 4-field profile for `sandbox_apply`; and a compile wrapper that adapts profiles to 10.6: unbound filters → match-nothing, unbound operations → harmless operation with match-nothing filters, `subpath` without trailing slash, shm-name/socket-domain filters removed, allow rules 10.6 rejects dropped, libsnow's fileport sockets allowed. The audio profile also allows `mach-lookup` of `com.apple.SecurityServer` and `com.apple.CoreServices.coreservicesd`, for HAL plug-ins that check in with LaunchServices; `SNOW_SANDBOX_AUDIO=0` replaces it with `(allow default)`. |
-| `frameworks.c` | `CTFontDrawGlyphs` via `CGContextShowGlyphsAtPositions`, `CTFontCopyVariationAxesInternal`, web-font descriptors from data, Security and LaunchServices fallbacks, CoreMedia stubs. |
+| `frameworks.c` | `CTFontDrawGlyphs` via `CGContextShowGlyphsAtPositions`, `CTFontCopyVariationAxesInternal`, web-font descriptors from data, Security and LaunchServices fallbacks, CoreMedia stubs. Registers the bundled emoji font for the process at load (see *Emoji* below). |
 | `dragging.m` | Drags started by Chromium's views (location icon, bookmarks, links and files dragged from the browser UI): `NSDraggingItem` and `-[NSView beginDraggingSessionWithItems:event:source:]` (10.7) on 10.6's `-dragImage:at:offset:event:pasteboard:source:slideBack:`. A session object is the 10.6 drag source and forwards to Chromium's 10.7 `NSDraggingSource` methods. See *Drag and drop* below. |
-| `compat.m` | Stub classes (NSPopover, CIDetector, AVCapture*), string constants, 10.7 methods added at load (only where 10.6 doesn't respond), NSColorSpaceColor component accessors, private AppKit hooks Chromium swizzles, child-window ordering fix. |
+| `compat.m` | Stub classes (NSPopover, CIDetector, AVCapture*), string constants, 10.7 methods added at load (only where 10.6 doesn't respond), NSColorSpaceColor component accessors, private AppKit hooks Chromium swizzles, child-window ordering fix, "Apple Color Emoji" → Noto Emoji in `NSFontManager` (see *Emoji*). |
 
 It builds with clang + ld64.lld against `.tbd` stubs generated from the 10.6 binaries
 (`tools/gen_tbd.py`), so it links two-level against the real system libraries.
@@ -63,6 +63,16 @@ inherits every descriptor of the browser.
 which stores the titles unconditionally. Any drag carrying a URL over the tab strip or toolbar
 (`BrowserRootView::OnDragEntered`) crashed the browser. `xor %edx,%edx` becomes
 `push %rsp; pop %rdx`, so the titles land in a stack slot of GetURLs that it zeroes before use.
+
+`tools/fix_features.py` changes the default state of `base::Feature`s that can't work on 10.6.
+A feature is `{ const char* name; FeatureState default_state; }` in `__DATA`; it is found by its
+symbol (`features::kSystemNotifications`, in the symbol table though not exported), the name
+pointer is checked against the expected string, and the state word is set. Being a default,
+`--enable-features` and chrome://flags still override it. One feature so far, see
+*Notifications* below.
+
+`tools/static_font.py` drops the variation tables (`fvar`, `gvar`, `HVAR`, `STAT`…) from the
+emoji font, leaving its default instance (Regular) as an ordinary TrueType font (see *Emoji*).
 
 `tools/verify_app.py` re-checks that every non-weak import resolves on 10.6 + libsnow.
 
@@ -248,6 +258,73 @@ in, the pages are freed. If it timed out (`MACH_SEND_TIMED_OUT`, the message pse
 back), the returned copy is freed. `make_app.py` rebinds `_mach_msg` to libsnow (one lazy-bind
 ordinal byte in the framework), so only Chromium's own calls go through it.
 
+### Emoji
+
+10.6 has no emoji font (Apple Color Emoji came with 10.7): CoreText's fallback for 😀 is
+`LastResort`, and pages, tab titles and the omnibox showed empty boxes. `build.sh` downloads
+Noto Emoji (black and white, SIL Open Font License, pinned to a google/fonts commit and
+checked by SHA-256) and `make_app.py` puts it, with its license, in the framework's
+`Resources/snow-emoji`. libsnow registers it with `CTFontManagerRegisterFontsForURL(...,
+kCTFontManagerScopeProcess)` from a constructor, so before any sandbox is applied, in every
+process but the GPU process. Fonts registered for a process take part in 10.6's fallback:
+`CTFontCreateForString` and AppKit's `+[NSFont findFontLike:forString:...]` (what Blink uses in
+124/127) both return `NotoEmoji-Regular` for emoji once it is registered (checked with ctypes in
+Python on the MacBook Pro before and after registering).
+
+Two more things were needed:
+- The browser's views don't use fallback for emoji: `gfx::GetFallbackFont` asks for the family
+  "Apple Color Emoji" whenever the text has emoji, through
+  `-[NSFontManager fontWithFamily:traits:weight:size:]`. libsnow wraps that method: when it
+  returns nil for "Apple Color Emoji" it asks again for "Noto Emoji". Tab titles and the
+  omnibox now show emoji. (Blink also asks for "Apple Color Emoji" first for emoji-presentation
+  sequences, then falls back as above.)
+- Noto Emoji is a variable font. 10.6's FontParser crashes when a CGFont with variations is
+  copied (`CFRetain` of NULL in `TFPFont::TFPFont`, from `CGFontCreateWithVariations`), which
+  Skia does in `SkCTFontCreateExactCopy` for PDF metrics: printing a page with emoji crashed the
+  print compositor and print preview never finished. `static_font.py` removes the variation
+  tables; the static font draws the same and prints (the PDF embeds `NotoEmoji-Regular`).
+  The same crash would hit a *variable web font* in a printed page; not tried.
+
+Colour emoji would need more: 10.6's CoreText draws no colour glyph format (`sbix` is 10.7,
+`COLR`/`CBDT` later). Skia's Mac backend draws every glyph through `CTFontDrawGlyphs`, which is
+libsnow's, and decides colour from `kCTFontColorGlyphsTrait` (`CTFontGetSymbolicTraits`); so a
+colour font with outlines for metrics plus bitmaps (Noto Color Emoji's `CBDT` PNGs, or
+Twemoji's) could be drawn by libsnow, with `CTFontGetSymbolicTraits` wrapped to report the
+trait for that font. See the roadmap.
+
+### Notifications
+
+Chromium on the Mac sends web notifications to the OS (`UNUserNotificationCenter` from 10.14,
+an `NSUserNotificationCenter` helper from 10.8). On 10.6 neither exists: `new Notification()`
+fired `show` and nothing appeared. With the `SystemNotifications` feature off
+(`fix_features.py`), `NotificationDisplayServiceImpl` uses Chromium's message center instead,
+which on the Mac draws its pop-ups as views windows in the top-right corner of the screen. Seen
+on the MacBook Pro in 124 and 127: the pop-up (site, title, body, settings and close buttons)
+appears, and a click on it reaches the page (`click` event); it times out and is not kept
+anywhere, as there is no notification tray. Permission comes from Chromium's own prompt (the
+tests granted it in the profile; answering the prompt by hand has not been tried). Growl is not
+involved (nor installed on the test machine).
+
+### Printing
+
+Works without changes, apart from the emoji font above. Command-P opens print preview (its
+PDF is made by the sandboxed print compositor); with no printer set up its destination is
+Save as PDF, and printing writes the PDF (tried with `--kiosk-printing`, which saves to the
+download folder without asking). "Print using system dialog…" (Option-Command-P) opens 10.6's
+print panel (`NSPrintPanel`), whose PDF menu has Save as PDF. The test machine has no printer,
+so a real one has not been tried; the CUPS backend runs and logs "No destinations added".
+
+### Screen sharing, camera and microphone
+
+`getDisplayMedia` works without changes: the picker offers a Chromium tab, a window or the
+entire screen, and a screen shared into a WebRTC loopback call (VP8, libvpx) arrived at
+1440×900 and 20–28 frames a second in 124 and 127; a window (a Finder window) came at about 14
+frames a second, a tab too. (`CGDisplayStreamCreate`, 10.8, is a weak import that is NULL on
+10.6, so Chromium Legacy evidently captures another way; not looked into.) Camera (QTKit
+through `avcapture.m`) and microphone work as described above: the FaceTime HD camera at
+640×480, about 10 frames a second on the throttled test machine. The source picker was only
+seen, not used: the tests chose the source with `--auto-select-desktop-capture-source`.
+
 ## 4. Builds
 
 `tools/builds.py` lists the Chromium Legacy releases the project knows (download URL, output
@@ -310,3 +387,7 @@ crashes one at a time:
     sandboxed renderers had inherited 76-108 of the browser's descriptors, the profile's
     `Login Data`, `History` and `Web Data` databases among them → `POSIX_SPAWN_CLOEXEC_DEFAULT`
     (Chromium Legacy only asks for it from 10.8) emulated; 18-19 descriptors afterwards.
+17. Emoji showed as boxes → Noto Emoji registered per process; tab titles still boxes → the
+    `NSFontManager` "Apple Color Emoji" wrapper; printing a page with emoji crashed the print
+    compositor (variable font) → static font
+18. Web notifications reported shown, never visible → `SystemNotifications` off (message center)

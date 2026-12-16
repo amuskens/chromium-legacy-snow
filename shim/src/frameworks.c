@@ -78,6 +78,40 @@ EXPORT CFArrayRef CTFontCollectionCreateMatchingFontDescriptorsForFamily(CTFontC
 
 EXPORT Boolean CTFontDescriptorIsSystemUIFont(CTFontDescriptorRef d) { (void)d; return 0; }
 
+/* Emoji. 10.6 has no emoji font (Apple Color Emoji came with 10.7): CoreText's fallback gives
+ * LastResort and pages showed empty boxes. make_app.py puts Noto Emoji (monochrome, OFL) in
+ * the framework's Resources/snow-emoji; registering it for this process puts it in CoreText's
+ * fallback (CTFontCreateForString), which Blink, the browser's views and Skia all use.
+ * Registered before any sandbox is applied, in every process that draws or serializes text
+ * (not the GPU process). SNOW_EMOJI_FONT=0 turns it off. */
+int snprintf(char *, size_t, const char *, ...);
+char *getenv(const char *);
+char *strrchr(const char *, int);
+CFURLRef CFURLCreateFromFileSystemRepresentation(CFAllocatorRef, const uint8_t *, CFIndex, Boolean);
+Boolean CTFontManagerRegisterFontsForURL(CFURLRef, uint32_t scope, CFErrorRef *);
+#define kCTFontManagerScopeProcess 1
+
+__attribute__((constructor)) static void snow_emoji_font(int argc, const char **argv) {
+  const char *off = getenv("SNOW_EMOJI_FONT");
+  if (off && off[0] == '0') return;
+  for (int i = 1; i < argc && argv; i++)
+    if (!strcmp(argv[i], "--type=gpu-process") || !strcmp(argv[i], "--type=crashpad-handler")) return;
+  Dl_info info;
+  if (!dladdr((const void *)snow_emoji_font, &info) || !info.dli_fname) return;
+  /* .../Versions/<v>/Libraries/libsnow.dylib -> .../Versions/<v>/Resources/snow-emoji/NotoEmoji.ttf */
+  char path[1024];
+  const char *slash = strrchr(info.dli_fname, '/');
+  if (!slash) return;
+  int dir = (int)(slash - info.dli_fname);
+  if (dir < 10 || strncmp(slash - 10, "/Libraries", 10)) return;
+  int n = snprintf(path, sizeof path, "%.*s/Resources/snow-emoji/NotoEmoji.ttf", dir - 10, info.dli_fname);
+  if (n <= 0 || n >= (int)sizeof path) return;
+  CFURLRef url = CFURLCreateFromFileSystemRepresentation(NULL, (const uint8_t *)path, n, 0);
+  if (!url) return;
+  CTFontManagerRegisterFontsForURL(url, kCTFontManagerScopeProcess, NULL);  /* fails quietly if missing */
+  CFRelease(url);
+}
+
 /* ---------------- Security ---------------- */
 typedef struct { uint16_t version, flags; } CSSM_ACL_KEYCHAIN_PROMPT_SELECTOR;
 OSStatus SecACLCopySimpleContents(const void *acl, CFArrayRef *apps, CFStringRef *desc,

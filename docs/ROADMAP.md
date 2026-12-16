@@ -19,6 +19,11 @@
 - Silent GPU process restarts under load (124 and 127): Mojo's large messages reached the GPU
   process corrupted (10.6 copy-on-write of out-of-line message data), its browser channel
   closed and it exited with code 0; libsnow's `mach_msg` now sends that data in private pages
+- Emoji (black and white): Noto Emoji bundled and registered per process, "Apple Color Emoji"
+  mapped to it for the browser UI, made static so printing works
+- Web notifications: Chromium's message-center pop-ups (`SystemNotifications` off)
+- Checked as working without changes: screen sharing (`getDisplayMedia`: screen, window, tab) in
+  a WebRTC call, print preview, Save as PDF and the system print dialog
 
 ## Next
 1. **GPU on other cards.** Only the Radeon HD 6750M has been tried. On a two-GPU MacBook Pro
@@ -41,3 +46,13 @@
    `objcsel.py`'s output for new imports and selectors, extend libsnow, and record the
    values `make_app.py` reports (`fix_dragdrop.py` prints no "drag and drop" line when its
    pattern is gone). 127 is a trunk snapshot: 124 stays the default build.
+5. **Colour emoji.** 10.6's CoreText draws no colour glyphs. Skia's Mac backend draws through
+   libsnow's `CTFontDrawGlyphs` and picks colour from `kCTFontColorGlyphsTrait`: bundle a
+   colour font that also has outlines (for metrics), wrap `CTFontGetSymbolicTraits` to report
+   the trait for it, and draw the glyph's bitmap (`CBDT` PNG via ImageIO) in
+   `CTFontDrawGlyphs` honouring the context's matrix. About 1–2 days, plus ~10 MB of font; check
+   glyph bounds, the omnibox's subpixel text and PDF output (Skia's PDF backend would need the
+   bitmap too).
+6. **By hand**: answer a notification permission prompt and use a pop-up's settings button;
+   pick a source in the screen-sharing picker; insert a character from the Character Viewer
+   into a page; print to a real printer.
