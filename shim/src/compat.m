@@ -145,8 +145,6 @@ static CGPoint win_point_to_screen(id_t w, SEL_t c, CGPoint p) {
 static CGPoint win_point_from_screen(id_t w, SEL_t c, CGPoint p) {
   (void)c; return MSG(CGPoint, id_t, SEL_t, CGPoint)(w, SEL("convertScreenToBase:"), p);
 }
-static CGFloat ev_dx(id_t e, SEL_t c) { (void)c; return MSG(CGFloat, id_t, SEL_t)(e, SEL("deltaX")); }
-static CGFloat ev_dy(id_t e, SEL_t c) { (void)c; return MSG(CGFloat, id_t, SEL_t)(e, SEL("deltaY")); }
 static id_t ibeam(id_t s, SEL_t c) { (void)s; (void)c; return MSG(id_t, id_t, SEL_t)((id_t)CLS("NSCursor"), SEL("IBeamCursor")); }
 static BOOL str_contains(id_t s, SEL_t c, id_t other) {
   (void)c;
@@ -332,14 +330,7 @@ __attribute__((constructor)) static void snow_objc_init(void) {
   add("NSResponder", 0, "encodeRestorableStateWithCoder:", nop1, "v@:@");
   add("NSResponder", 0, "restoreStateWithCoder:", nop1, "v@:@");
   add("NSResponder", 0, "invalidateRestorableState", nop, "v@:");
-  /* Scrolling: 10.6 mice report line deltas only */
-  add("NSEvent", 0, "hasPreciseScrollingDeltas", no, "c@:");
-  add("NSEvent", 0, "scrollingDeltaX", ev_dx, "d@:");
-  add("NSEvent", 0, "scrollingDeltaY", ev_dy, "d@:");
-  add("NSEvent", 0, "momentumPhase", zero_i, "Q@:");
-  add("NSEvent", 0, "phase", zero_i, "Q@:");
-  add("NSEvent", 0, "isDirectionInvertedFromDevice", no, "c@:");
-  add("NSEvent", 1, "isSwipeTrackingFromScrollEventsEnabled", no, "c@:");
+  /* Scrolling and trackpad gestures (NSEvent phases, precise deltas...): gestures.m */
   /* Views */
   add("NSView", 0, "setTranslatesAutoresizingMaskIntoConstraints:", nop1, "v@:c");
   add("NSView", 0, "removeConstraints:", nop1, "v@:@");

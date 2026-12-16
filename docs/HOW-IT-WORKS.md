@@ -30,6 +30,7 @@ guards. The 10.7 ones it can't guard (Lion was its floor) are implemented in `sh
 | `sandbox.c` | `sandbox_init_with_parameters` (10.7) from 10.6's libsandbox; a correct `sandbox_set_param` (10.6's grows its array in bytes, not pointers, and corrupts the heap); a 4-field profile for `sandbox_apply`; and a compile wrapper that adapts profiles to 10.6: unbound filters → match-nothing, unbound operations → harmless operation with match-nothing filters, `subpath` without trailing slash, shm-name/socket-domain filters removed, allow rules 10.6 rejects dropped, libsnow's fileport sockets allowed. The audio profile also allows `mach-lookup` of `com.apple.SecurityServer` and `com.apple.CoreServices.coreservicesd`, for HAL plug-ins that check in with LaunchServices; `SNOW_SANDBOX_AUDIO=0` replaces it with `(allow default)`. |
 | `frameworks.c` | `CTFontDrawGlyphs` via `CGContextShowGlyphsAtPositions`, `CTFontCopyVariationAxesInternal`, web-font descriptors from data, Security and LaunchServices fallbacks, CoreMedia stubs. Registers the bundled emoji font for the process at load (see *Emoji* below). |
 | `dragging.m` | Drags started by Chromium's views (location icon, bookmarks, links and files dragged from the browser UI): `NSDraggingItem` and `-[NSView beginDraggingSessionWithItems:event:source:]` (10.7) on 10.6's `-dragImage:at:offset:event:pasteboard:source:slideBack:`. A session object is the 10.6 drag source and forwards to Chromium's 10.7 `NSDraggingSource` methods. See *Drag and drop* below. |
+| `gestures.m` | Trackpad scrolling and gestures: 10.7 scroll phases for web content, `scrollingDeltaX/Y` and `hasPreciseScrollingDeltas`, pinch start/end for `RenderWidgetHostViewCocoa`, `trackSwipeEventWithOptions:...` for the two-finger history swipe. See *Trackpad* below. |
 | `compat.m` | Stub classes (NSPopover, CIDetector, AVCapture*), string constants, 10.7 methods added at load (only where 10.6 doesn't respond), NSColorSpaceColor component accessors, private AppKit hooks Chromium swizzles, child-window ordering fix, "Apple Color Emoji" → Noto Emoji in `NSFontManager` (see *Emoji*). |
 
 It builds with clang + ld64.lld against `.tbd` stubs generated from the 10.6 binaries
@@ -325,6 +326,58 @@ through `avcapture.m`) and microphone work as described above: the FaceTime HD c
 640×480, about 10 frames a second on the throttled test machine. The source picker was only
 seen, not used: the tests chose the source with `--auto-select-desktop-capture-source`.
 
+### Trackpad
+
+10.6 sends the same trackpad events as 10.7 except for the scroll *phases*. Two-finger
+scrolling is "continuous" scroll events with pixel deltas (CGEvent fields 88, 96, 97), which
+Chromium already reads, so pages always scrolled by the right amount. What was missing
+(`shim/src/gestures.m`):
+
+- **Phases.** 10.7's `-[NSEvent phase]` (the fingers: Began, Changed, Ended) doesn't exist on
+  10.6, and `-momentumPhase` (the inertia) exists only as private `-_scrollPhase` (0 for the
+  fingers, 1/2/3 for inertia begin/continue/end, at a CGS record offset no CGEventField
+  reaches). Without them Chromium ended each scroll on a 500 ms timer and took the inertia
+  for more finger scrolling: in the test, a flick with 94 px of inertia moved the page 12 px.
+  libsnow watches `-[NSApplication sendEvent:]`: finger events going to web content get
+  Began, then Changed; when the fingers lift (a touch event with none left touching, an
+  end-gesture event, inertia starting, another view under the pointer, or 250 ms without an
+  event) the view gets a no-delta event with phase Ended, as on 10.7; inertia events get
+  momentumPhase Began/Changed/Ended. Scroll events for the browser UI keep no phase.
+  `SNOW_GESTURE_PHASES=0` turns this off.
+- **Pinch.** 10.6 sends begin-gesture, magnify…, end-gesture. Chromium Legacy starts a pinch
+  only from a magnify event with phase Began (10.11) or from `beginGestureWithEvent:`, which
+  `RenderWidgetHostViewCocoa` no longer implements, so every magnify update was dropped and
+  pages never zoomed. libsnow wraps `-magnifyWithEvent:` to call
+  `handleBeginGestureWithEvent:isSyntheticallyInjected:` on the first magnify of a pinch and
+  `handleEndGestureWithEvent:` at the end-gesture event.
+- **Three-finger swipe** worked already: `swipeWithEvent:` goes up the responder chain to
+  `BridgedContentView`, which turns it into Back/Forward.
+- **Two-finger swipe** (history swiping with the overlay arrow): `HistorySwiper` needs the
+  phases and `+[NSEvent isSwipeTrackingFromScrollEventsEnabled]` (YES unless
+  `SnowSwipeNavigation` is set to NO). With touch events (10.6 delivers them to the web view)
+  it follows the fingers itself; without them it calls 10.7's `-[NSEvent
+  trackSwipeEventWithOptions:dampenAmountThresholdMin:max:usingHandler:]`, which crashed the
+  browser (unrecognized selector) until libsnow supplied it: a small event loop that takes
+  the scroll events until the fingers lift and reports amount = distance / 300 px to the
+  handler; 0.3 (about 90 px) navigates, less cancels, and the inertia after it is swallowed.
+- Rotation reaches the view and does nothing. Smart zoom (two-finger double tap) and the
+  "natural" scroll direction don't exist on 10.6. Exposé and Spaces gestures are handled by
+  the Dock and never reach the browser.
+
+`SNOW_GESTURE_LOG=1` logs every trackpad event and the phase libsnow gives it.
+
+Checked on the MacBook Pro, 124 and 127, with `tools/gesture-test/`: `gt.py` posts scroll and
+gesture events to the browser process only (`CGEventPostToPSN`), built the way 10.6's window
+server describes them, and reads a test page's state over DevTools; a test-only library
+(`spinject.c`, `DYLD_INSERT_LIBRARIES`) gives them their window, position and `_scrollPhase`,
+so AppKit routes them as it routes real ones. Results, original libsnow → new: two-finger
+scroll 200 px → 200 px; flick with inertia 112 → 194 px (100 fingers + 94 inertia); pinch out
+scale 1.00 → 1.08 and back to 1.00, with `ctrlKey` wheel events reaching the page (none
+before); two-finger swipe nothing → back and forward (a short nudge does not navigate);
+three-finger swipe back/forward, horizontal scrolling in a box, mouse wheel (3 notches =
+120 px), scrolling past the top and rotation unchanged. Real touches can't be synthesized, so
+the touch path of the two-finger swipe and the elastic overscroll's look need a real trackpad.
+
 ## 4. Builds
 
 `tools/builds.py` lists the Chromium Legacy releases the project knows (download URL, output
@@ -391,3 +444,4 @@ crashes one at a time:
     `NSFontManager` "Apple Color Emoji" wrapper; printing a page with emoji crashed the print
     compositor (variable font) → static font
 18. Web notifications reported shown, never visible → `SystemNotifications` off (message center)
+19. Pinch never zoomed, inertia was lost → 10.7 scroll phases and pinch begin/end in `gestures.m`; the two-finger history swipe then crashed on `trackSwipeEventWithOptions:...` → supplied by libsnow

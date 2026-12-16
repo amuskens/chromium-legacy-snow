@@ -24,6 +24,8 @@
 - Web notifications: Chromium's message-center pop-ups (`SystemNotifications` off)
 - Checked as working without changes: screen sharing (`getDisplayMedia`: screen, window, tab) in
   a WebRTC call, print preview, Save as PDF and the system print dialog
+- Trackpad: 10.7 scroll phases (inertia, end of scroll), pinch to zoom, two-finger history swipe;
+  checked with synthetic events on 124 and 127
 
 ## Next
 1. **GPU on other cards.** Only the Radeon HD 6750M has been tried. On a two-GPU MacBook Pro
@@ -56,3 +58,6 @@
 6. **By hand**: answer a notification permission prompt and use a pop-up's settings button;
    pick a source in the screen-sharing picker; insert a character from the Character Viewer
    into a page; print to a real printer.
+7. **Trackpad by hand.** Check the gestures on a real trackpad (the synthetic tests can't send
+   touches): the two-finger swipe's touch path and overlay arrow, the rubber band at page edges,
+   that Exposé/Spaces gestures still work, and a Magic Mouse if one is around.
