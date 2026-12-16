@@ -101,7 +101,52 @@ EXPORT CFDataRef SecCertificateCopyNormalizedIssuerContent(const void *cert, CFE
 EXPORT const void *SecIdentityCopyPreferred(CFStringRef name, CFArrayRef usage, CFArrayRef issuers) {
   (void)name; (void)usage; (void)issuers; return NULL;
 }
-EXPORT CFDictionaryRef SecPolicyCopyProperties(const void *policy) { (void)policy; return NULL; }
+/* 10.7. Chromium's TrustStoreMac reads a policy's kSecPolicyOid to see whether a user or admin
+ * trust setting ("Always Trust" / "Never Trust" when using SSL) applies to TLS, and expects the
+ * key to be there ("guaranteed to be present"): returning NULL made it compare against NULL.
+ * 10.6 has SecPolicyGetOID (a CSSM_OID with the DER content octets); the dotted form is what
+ * libsnow's kSecPolicyAppleSSL holds (compat.m). */
+typedef struct { size_t Length; uint8_t *Data; } snow_CSSM_OID;
+OSStatus SecPolicyGetOID(const void *policy, snow_CSSM_OID *oid);
+extern const void *kCFTypeDictionaryKeyCallBacks, *kCFTypeDictionaryValueCallBacks;
+CFDictionaryRef CFDictionaryCreate(CFAllocatorRef, const void **, const void **, CFIndex, const void *, const void *);
+CFStringRef CFStringCreateWithCString(CFAllocatorRef, const char *, uint32_t);
+int snprintf(char *, size_t, const char *, ...);
+extern CFStringRef const kSecPolicyOid;   /* compat.m */
+/* DER OID content octets -> "1.2.840..." (0 if malformed or too long) */
+static int oid_to_dotted(const uint8_t *d, size_t n, char *out, size_t cap) {
+  if (!n || n > 64) return 0;
+  size_t o = 0; uint64_t v = 0; int first = 1;
+  for (size_t i = 0; i < n; i++) {
+    if (v > (1ULL << 56)) return 0;
+    v = (v << 7) | (d[i] & 0x7f);
+    if (d[i] & 0x80) { if (i + 1 == n) return 0; continue; }
+    int k;
+    if (first) {
+      uint64_t a = v < 40 ? 0 : v < 80 ? 1 : 2;
+      k = snprintf(out + o, cap - o, "%llu.%llu", (unsigned long long)a, (unsigned long long)(v - 40 * a));
+      first = 0;
+    } else {
+      k = snprintf(out + o, cap - o, ".%llu", (unsigned long long)v);
+    }
+    if (k < 0 || (size_t)k >= cap - o) return 0;
+    o += (size_t)k; v = 0;
+  }
+  return 1;
+}
+EXPORT CFDictionaryRef SecPolicyCopyProperties(const void *policy) {
+  snow_CSSM_OID oid = {0, NULL};
+  char dotted[256];
+  if (!policy || SecPolicyGetOID(policy, &oid) != 0 || !oid.Data ||
+      !oid_to_dotted(oid.Data, oid.Length, dotted, sizeof dotted))
+    return NULL;
+  CFStringRef v = CFStringCreateWithCString(NULL, dotted, 0x0600 /* kCFStringEncodingASCII */);
+  if (!v) return NULL;
+  const void *k[1] = {kSecPolicyOid}, *vals[1] = {v};
+  CFDictionaryRef d = CFDictionaryCreate(NULL, k, vals, 1, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+  CFRelease(v);
+  return d;
+}
 EXPORT const void *SecTaskCreateFromSelf(CFAllocatorRef a) { (void)a; return NULL; }
 EXPORT CFTypeRef SecTaskCopyValueForEntitlement(const void *t, CFStringRef e, CFErrorRef *err) {
   (void)t; (void)e; if (err) *err = NULL; return NULL;
