@@ -28,10 +28,11 @@ guards. The 10.7 ones it can't guard (Lion was its floor) are implemented in `sh
 | `coreaudio.c` | 10.6 answers `'who?'` for a device's stream list in the global scope; the wrapper combines the input- and output-scope answers. |
 | `titlebar.c` | The 10.10 full-size content view on 10.6's `NSThemeFrame` for Chromium's `BrowserWindowFrame`: content rect = frame, no title string, traffic lights centred in the tab strip and kept above the layer-backed content (the frame view becomes layer-backed), `-[NSWindow performWindowDragWithEvent:]`, and dragging from the tab strip by asking Chromium's window host `GetIsDraggableBackgroundAt` (host and vtable slot read from Info.plist, see 3.). Also adds `_resizeDirectionForMouseLocation:` (10.7), which Chromium's frame view calls on every click. |
 | `sandbox.c` | `sandbox_init_with_parameters` (10.7) from 10.6's libsandbox; a correct `sandbox_set_param` (10.6's grows its array in bytes, not pointers, and corrupts the heap); a 4-field profile for `sandbox_apply`; and a compile wrapper that adapts profiles to 10.6: unbound filters → match-nothing, unbound operations → harmless operation with match-nothing filters, `subpath` without trailing slash, shm-name/socket-domain filters removed, allow rules 10.6 rejects dropped, libsnow's fileport sockets allowed. The audio profile also allows `mach-lookup` of `com.apple.SecurityServer` and `com.apple.CoreServices.coreservicesd`, for HAL plug-ins that check in with LaunchServices; `SNOW_SANDBOX_AUDIO=0` replaces it with `(allow default)`. |
-| `frameworks.c` | `CTFontDrawGlyphs` via `CGContextShowGlyphsAtPositions`, `CTFontCopyVariationAxesInternal`, web-font descriptors from data, Security and LaunchServices fallbacks, CoreMedia stubs. Registers the bundled emoji font for the process at load (see *Emoji* below). |
+| `frameworks.c` | `CTFontCopyVariationAxesInternal`, web-font descriptors from data, Security and LaunchServices fallbacks, CoreMedia stubs. |
+| `emoji.c` | The bundled emoji font, registered for the process at load, and its colour bitmaps: `CTFontDrawGlyphs` (via `CGContextShowGlyphsAtPositions` for outlines), `CTFontGetSymbolicTraits` and `CTFontGetBoundingRectsForGlyphs` for it (see *Emoji* below). |
 | `dragging.m` | Drags started by Chromium's views (location icon, bookmarks, links and files dragged from the browser UI): `NSDraggingItem` and `-[NSView beginDraggingSessionWithItems:event:source:]` (10.7) on 10.6's `-dragImage:at:offset:event:pasteboard:source:slideBack:`. A session object is the 10.6 drag source and forwards to Chromium's 10.7 `NSDraggingSource` methods. See *Drag and drop* below. |
 | `gestures.m` | Trackpad scrolling and gestures: 10.7 scroll phases for web content, `scrollingDeltaX/Y` and `hasPreciseScrollingDeltas`, pinch start/end for `RenderWidgetHostViewCocoa`, `trackSwipeEventWithOptions:...` for the two-finger history swipe. See *Trackpad* below. |
-| `compat.m` | Stub classes (NSPopover, CIDetector, AVCapture*), string constants, 10.7 methods added at load (only where 10.6 doesn't respond), NSColorSpaceColor component accessors, private AppKit hooks Chromium swizzles, child-window ordering fix, "Apple Color Emoji" → Noto Emoji in `NSFontManager` (see *Emoji*). |
+| `compat.m` | Stub classes (NSPopover, CIDetector, AVCapture*), string constants, 10.7 methods added at load (only where 10.6 doesn't respond), NSColorSpaceColor component accessors, private AppKit hooks Chromium swizzles, child-window ordering fix, "Apple Color Emoji" → the bundled emoji font in `NSFontManager` (see *Emoji*). |
 
 It builds with clang + ld64.lld against `.tbd` stubs generated from the 10.6 binaries
 (`tools/gen_tbd.py`), so it links two-level against the real system libraries.
@@ -78,8 +79,9 @@ pointer is checked against the expected string, and the state word is set. Being
 `--enable-features` and chrome://flags still override it. One feature so far, see
 *Notifications* below.
 
-`tools/static_font.py` drops the variation tables (`fvar`, `gvar`, `HVAR`, `STAT`…) from the
-emoji font, leaving its default instance (Regular) as an ordinary TrueType font (see *Emoji*).
+`tools/color_emoji.py` makes the emoji font: Noto Color Emoji's tables with Noto Emoji's
+outlines, without variation tables (the list is `tools/static_font.py`'s), and its bitmaps in a
+separate file (see *Emoji*).
 
 `tools/verify_app.py` re-checks that every non-weak import resolves on 10.6 + libsnow.
 
@@ -268,36 +270,107 @@ ordinal byte in the framework), so only Chromium's own calls go through it.
 ### Emoji
 
 10.6 has no emoji font (Apple Color Emoji came with 10.7): CoreText's fallback for 😀 is
-`LastResort`, and pages, tab titles and the omnibox showed empty boxes. `build.sh` downloads
-Noto Emoji (black and white, SIL Open Font License, pinned to a google/fonts commit and
-checked by SHA-256) and `make_app.py` puts it, with its license, in the framework's
-`Resources/snow-emoji`. libsnow registers it with `CTFontManagerRegisterFontsForURL(...,
+`LastResort`, and pages, tab titles and the omnibox showed empty boxes. Its CoreText also draws
+no colour glyph format (`sbix` is 10.7, `CBDT` and `COLR` later). Emoji are in colour anyway,
+drawn by libsnow (`emoji.c`) from Noto Color Emoji's bitmaps.
+
+**The font.** `build.sh` downloads Noto Color Emoji (the `CBDT` version: a 136×128 PNG per
+glyph at 109 ppem, no outlines) and Noto Emoji (black and white outlines), both SIL Open Font
+License, each pinned to a commit and checked by SHA-256. `tools/color_emoji.py` (pure Python,
+like the rest of the build) splits the colour font in two, in the framework's
+`Resources/snow-emoji`:
+- `NotoColorEmoji.ttf` (1.7 MB): the colour font's `cmap`, `GSUB` (ZWJ sequences, skin tones,
+  flags, keycaps), metrics and names, without `CBDT`/`CBLC`, plus TrueType outlines from Noto
+  Emoji for the same character sequence (found through both fonts' `cmap` and ligatures):
+  1803 glyphs have their own black-and-white outline, 2209 skin-tone and ZWJ variants get their
+  base emoji's. It is an ordinary static TrueType font for 10.6, so fallback, shaping and metrics
+  work as for any font, and whatever draws it without libsnow (native menus such as History and
+  Bookmarks, `SNOW_COLOR_EMOJI=0`) shows black-and-white emoji.
+- `NotoColorEmoji.bitmaps` (10.6 MB): the PNGs, indexed by glyph id (layout in the script).
+
+**Registration.** libsnow registers the font with `CTFontManagerRegisterFontsForURL(...,
 kCTFontManagerScopeProcess)` from a constructor, so before any sandbox is applied, in every
-process but the GPU process. Fonts registered for a process take part in 10.6's fallback:
-`CTFontCreateForString` and AppKit's `+[NSFont findFontLike:forString:...]` (what Blink uses in
-124/127) both return `NotoEmoji-Regular` for emoji once it is registered (checked with ctypes in
-Python on the MacBook Pro before and after registering).
+process but the GPU process, and maps the bitmap file read-only. Fonts registered for a process
+take part in 10.6's fallback: `CTFontCreateForString` and AppKit's `+[NSFont
+findFontLike:forString:...]` (what Blink uses in 124/127) return `NotoColorEmoji` for emoji.
+Two lookups by family name needed more, both in `compat.m`:
+- The browser's views ask for the family "Apple Color Emoji" whenever the text has emoji
+  (`gfx::GetFallbackFont`, through `-[NSFontManager fontWithFamily:traits:weight:size:]`).
+  libsnow wraps that method: when it returns nil for "Apple Color Emoji" it asks again for "Noto
+  Color Emoji" (or "Noto Emoji" in an older build). Tab titles and the omnibox show emoji.
+- Blink asks for "Apple Color Emoji" by name for emoji-presentation text (U+2728 ✨, U+2764 U+FE0F
+  ❤️, keycaps #️⃣) before per-character fallback, and so does CSS `font-family: "Apple Color
+  Emoji"`. On 10.6 it matches families with NSFontManager (`MatchNSFontFamily`: the CoreText
+  matcher needs a newer macOS), and only calls `fontWithFamily:` for a family that
+  `-availableMembersOfFontFamily:` knows; libsnow answers that one with Noto Color Emoji's
+  members too. Before, ✨ came out of Helvetica (an empty box), ❤️ out of Zapf Dingbats (text
+  style) and #️⃣ as a # with Lucida Grande's enclosing keycap.
 
-Two more things were needed:
-- The browser's views don't use fallback for emoji: `gfx::GetFallbackFont` asks for the family
-  "Apple Color Emoji" whenever the text has emoji, through
-  `-[NSFontManager fontWithFamily:traits:weight:size:]`. libsnow wraps that method: when it
-  returns nil for "Apple Color Emoji" it asks again for "Noto Emoji". Tab titles and the
-  omnibox now show emoji. (Blink also asks for "Apple Color Emoji" first for emoji-presentation
-  sequences, then falls back as above.)
-- Noto Emoji is a variable font. 10.6's FontParser crashes when a CGFont with variations is
-  copied (`CFRetain` of NULL in `TFPFont::TFPFont`, from `CGFontCreateWithVariations`), which
-  Skia does in `SkCTFontCreateExactCopy` for PDF metrics: printing a page with emoji crashed the
-  print compositor and print preview never finished. `static_font.py` removes the variation
-  tables; the static font draws the same and prints (the PDF embeds `NotoEmoji-Regular`).
-  The same crash would hit a *variable web font* in a printed page; not tried.
+**Drawing.** Skia's Mac backend (`SkScalerContext_Mac`) rasterizes every glyph by drawing it
+with `CTFontDrawGlyphs` into a bitmap context, and treats a typeface as colour when
+`CTFontGetSymbolicTraits` has `kCTFontColorGlyphsTrait`: then its glyphs are 32-bit colour images
+(not masks tinted with the text colour, no LCD smoothing) and their outlines are never asked
+for. Its glyph bounds come from `CTFontGetBoundingRectsForGlyphs`. `CTFontDrawGlyphs` is 10.7,
+so libsnow's own; `make_app.py` binds Chromium's calls of the other two (10.5) to libsnow as
+well. For the bundled font, and only for it:
+- `CTFontGetSymbolicTraits` adds `kCTFontColorGlyphsTrait`;
+- `CTFontGetBoundingRectsForGlyphs` returns the bitmap's box at the font's size (the outlines
+  are smaller), so Skia's glyph images, Blink's ink overflow and clipping match what is drawn;
+- `CTFontDrawGlyphs` draws the glyph's bitmap instead of its outline: in text space at the
+  glyph's position, through the context's text matrix, the font's matrix and the CTM (Skia puts
+  the part of its transform it doesn't pass as the font size on the text matrix, and maps the
+  position through its inverse), with high-quality interpolation. Glyphs without a bitmap (space,
+  joiners) are drawn as outlines. The PNG is decoded with ImageIO
+  (`CGImageSourceCreateImageAtIndex`) into a premultiplied device-RGB image. Skia keeps few
+  32-bit glyphs and asks again for the same glyph whenever it has dropped it, so libsnow keeps
+  each glyph scaled to the pixel size it was drawn at (8 MB, least recently used first; about
+  2 KB for a 24 px emoji), and the last decoded PNGs to scale from (2 MB, 70 KB each). Only
+  drawing into pixels (a bitmap context, no rotation) uses the scaled copies; anything else
+  draws the full image through the transform.
+- "The bundled font" is decided by the font's file URL (`kCTFontURLAttribute`), so a web font
+  can't take its place. The print compositor gets every typeface serialized from the renderer and
+  makes it again from data, without a URL; there the font counts as ours when its `head` table
+  (which carries the whole file's checksum and dates) and glyph count are those of the bundled
+  file. Either way libsnow only compares; it never parses a font's data, and a match only means
+  drawing its own bitmaps, with every glyph id and offset checked against its file.
 
-Colour emoji would need more: 10.6's CoreText draws no colour glyph format (`sbix` is 10.7,
-`COLR`/`CBDT` later). Skia's Mac backend draws every glyph through `CTFontDrawGlyphs`, which is
-libsnow's, and decides colour from `kCTFontColorGlyphsTrait` (`CTFontGetSymbolicTraits`); so a
-colour font with outlines for metrics plus bitmaps (Noto Color Emoji's `CBDT` PNGs, or
-Twemoji's) could be drawn by libsnow, with `CTFontGetSymbolicTraits` wrapped to report the
-trait for that font. See the roadmap.
+Outlines (every other font, and emoji in black and white) now keep the context's text matrix
+after the font's own, as `CTFontDrawGlyphs` does; it used to be replaced by the font's matrix.
+Text in pages measured the same either way (13 to 27.7 px, fractional sizes included).
+
+`SNOW_COLOR_EMOJI=0` registers the same font without the bitmaps (black and white);
+`SNOW_EMOJI_FONT=0` registers none.
+
+**Checked** on the MacBook Pro in 124 and 127: page text at 13–64 px (ZWJ families, skin tones,
+flags, keycaps, rotated and translucent text), form controls, canvas `fillText` (130 px and
+rotated; colour emoji ignore the fill colour, as on current macOS), tab titles and the omnibox,
+and printing (`Page.printToPDF`, which goes through the print compositor like print preview):
+emoji are colour images in the PDF. A `<canvas>` doesn't print right in GPU mode, emoji or
+not (README, *Known issues*).
+
+**Cost**, measured in 124 on the throttled MacBook Pro with 1162 different emoji (one run each,
+fresh profile; before = the black-and-white build, mono = this build with `SNOW_COLOR_EMOJI=0`):
+
+| | before | mono | colour |
+|---|---|---|---|
+| canvas, 24 px, first time | 10.8 s | 8.6 s | 5.9 s |
+| canvas, 24 px, again | 2.2 s | 0.38 s | 0.67 s |
+| canvas, 48 px, first time | 8.0 s | 5.2 s | 2.3 s |
+| page: layout and two frames | 5.0 s | 4.1 s | 0.09 s |
+| renderer / GPU process RSS | 169 / 144 MB | 173 / 151 MB | 177 / 173 MB |
+
+Colour is faster on first use: decoding a PNG (about 2.4 ms) costs less than CoreText making a
+glyph's outline, which Skia asks for black-and-white glyphs and never for colour ones. A page
+of colour emoji costs a few MB more in the renderer (libsnow's caches, at most 10 MB) and more
+in the GPU process (32-bit glyph atlases instead of 8-bit). The release grows by 11.4 MB, 9.9 MB
+in the `.tar.gz` (the bitmaps are 10.6 MB, the font 1.7 MB instead of 0.9 MB).
+
+**Variable fonts.** Noto Emoji is a variable font. 10.6's FontParser crashes when a CGFont with
+variations is copied (`CFRetain` of NULL in `TFPFont::TFPFont`, from `CGFontCreateWithVariations`),
+which Skia does in `SkCTFontCreateExactCopy` for PDF metrics: printing a page with emoji crashed
+the print compositor and print preview never finished. The shipped font has no variation
+tables (`color_emoji.py` leaves them out, see `static_font.py`). The same crash would hit a
+*variable web font* in a printed page; not tried.
 
 ### Notifications
 
@@ -314,7 +387,7 @@ involved (nor installed on the test machine).
 
 ### Printing
 
-Works without changes, apart from the emoji font above. Command-P opens print preview (its
+Works without changes, apart from the emoji font above (emoji are colour images in the PDF). Command-P opens print preview (its
 PDF is made by the sandboxed print compositor); with no printer set up its destination is
 Save as PDF, and printing writes the PDF (tried with `--kiosk-printing`, which saves to the
 download folder without asking). "Print using system dialog…" (Option-Command-P) opens 10.6's
@@ -452,3 +525,7 @@ crashes one at a time:
 18. Web notifications reported shown, never visible → `SystemNotifications` off (message center)
 19. Pinch never zoomed, inertia was lost → 10.7 scroll phases and pinch begin/end in `gestures.m`; the two-finger history swipe then crashed on `trackSwipeEventWithOptions:...` → supplied by libsnow
 20. On a real trackpad (the owner's test) sideways swipes in a scrolling box moved the page: the first finger event is often 0,1, and Chromium latches the gesture to a scroller that can move in the Began event's direction → `gestures.m` holds finger events back until they have moved 4 px on one axis, then sends one Began event with the sum
+21. Colour emoji: Noto Color Emoji's bitmaps drawn by `CTFontDrawGlyphs` for a font that reports
+    `kCTFontColorGlyphsTrait`; in PDFs they were black and white (the print compositor's copy of
+    the font has no URL) → also recognized by its `head` table; ✨ ❤️ #️⃣ still came from
+    Helvetica, Zapf Dingbats and Lucida Grande → `availableMembersOfFontFamily:` alias

@@ -116,10 +116,17 @@ downloading a new build.
 messaging and no remote code: a content script on YouTube pages that answers "no" to VP9/AV1
 and > 30 fps format queries.
 
-**Emoji font.** libsnow registers the bundled Noto Emoji (`Resources/snow-emoji`, from a
-pinned google/fonts commit, SHA-256 checked by `build.sh`) for each process except the GPU
-process, before any sandbox. It is a file of the app bundle, parsed by 10.6's font code like
-the system fonts are.
+**Emoji font.** libsnow registers the bundled emoji font (`Resources/snow-emoji`, made by
+`tools/color_emoji.py` from Noto Color Emoji and Noto Emoji, each from a pinned commit and
+SHA-256 checked by `build.sh`) for each process except the GPU process, before any sandbox, and
+maps its bitmap file read-only. Both are files of the app bundle: the font is parsed by 10.6's
+font code like the system fonts are, and the PNGs are decoded with 10.6's ImageIO in the
+process that draws them (sandboxed renderers too). Web content only picks which of these
+bitmaps is drawn; every glyph id and offset is checked against the file. Which font gets
+bitmaps is decided by its file URL, or, for the print compositor's copy made from serialized
+data, by its `head` table and glyph count matching the bundled file; a web font's data is never
+read by libsnow beyond that comparison, and a font that matched by copying ours would only get
+our bitmaps. `SNOW_COLOR_EMOJI=0` leaves out the bitmaps and ImageIO.
 
 **Trackpad swipes** (`gestures.m`). The 10.7 swipe tracker is emulated with a short nested
 event loop that only takes scroll and gesture events. Chromium's tasks run during it, so the
