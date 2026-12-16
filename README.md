@@ -52,7 +52,7 @@ Chromium with the switches 10.6 needs and logs to `~/Library/Logs/ChromiumSnow.l
 | `SNOW_SANDBOX_AUDIO=0` | run the audio service unsandboxed (see below) |
 | `SNOW_CLASSIC_TITLEBAR=1` | keep the 10.6 title bar above the tab strip |
 | `CHROMIUM_SNOW_GPU=0`, or `defaults write org.chromium.Chromium SnowGPU -bool NO` | composite in software (see GPU below) |
-| `CHROMIUM_SNOW_YT_VP9=1` | don't ask YouTube for H.264 |
+| `CHROMIUM_SNOW_YT_VP9=1` | leave YouTube's format choice alone (by default a bundled extension asks for H.264 at 30 frames a second at most) |
 
 **GPU.** Pages are rasterized and composited on the graphics card through ANGLE's OpenGL
 backend, on 10.6's OpenGL 2.1. Measured on a 2011 MacBook Pro (Radeon HD 6750M): the WebGL
