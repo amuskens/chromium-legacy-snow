@@ -13,37 +13,62 @@ EXPORT wchar_t *wcsdup(const wchar_t *s) {
   return d;
 }
 
-EXPORT void arc4random_buf(void *buf, size_t n) {
-  uint8_t *p = buf;
-  while (n) {
-    uint32_t r = arc4random();
-    size_t k = n < 4 ? n : 4;
-    memcpy(p, &r, k);
-    p += k; n -= k;
-  }
-}
-
-/* getentropy (10.12): Chromium 127's base::RandBytes, PartitionAlloc and BoringSSL call it
- * unconditionally (124 checked for it). Reads /dev/urandom through a descriptor opened when
- * libsnow loads, before any sandbox is applied, so sandboxed processes can still use it;
- * arc4random (which 10.6 seeds from /dev/urandom) if that descriptor is unavailable. */
+/* ---- entropy ----
+ * getentropy (10.12): Chromium 127's base::RandBytes, PartitionAlloc and BoringSSL call it
+ * unconditionally (124 checked for it). arc4random_buf (10.7): absl and others.
+ * Both read /dev/urandom (10.6: Yarrow, seeded by the kernel) through a descriptor opened when
+ * libsnow loads, before any sandbox is applied. Chromium's profiles allow reading /dev/urandom
+ * too, so it is reopened if that descriptor is gone. Before each read the descriptor is checked
+ * to still be the random device (same st_rdev): if something closed it and the number was reused
+ * for another file, that file's bytes must not become key material.
+ * No fallback to time, pid or 10.6's RC4 arc4random: getentropy fails with EIO (BoringSSL and
+ * base::RandBytes then abort), arc4random_buf, which can't report errors, aborts. */
 int open(const char *, int, ...); int close(int); int fcntl(int, int, ...);
 ssize_t read(int, void *, size_t); int *__error(void);
+struct snow_stat64 { int32_t dev; uint16_t mode, nlink; uint64_t ino; uint32_t uid, gid; int32_t rdev; char rest[120]; };
+int fstat64(int, struct snow_stat64 *);
 static int urandom_fd = -1;
-__attribute__((constructor)) static void snow_urandom_init(void) {
-  urandom_fd = open("/dev/urandom", 0 /* O_RDONLY */);
-  if (urandom_fd >= 0) fcntl(urandom_fd, 2 /* F_SETFD */, 1 /* FD_CLOEXEC */);
+static int32_t urandom_rdev = -1;
+static pthread_mutex_t urandom_lock = PTHREAD_MUTEX_INITIALIZER;
+static int urandom_is(int fd, int32_t rdev) {
+  struct snow_stat64 st;
+  return fd >= 0 && fstat64(fd, &st) == 0 && (st.mode & 0170000) == 0020000 /* S_IFCHR */ &&
+         (rdev < 0 || st.rdev == rdev);
+}
+static int urandom_open(void) {   /* caller holds urandom_lock (or runs before threads exist) */
+  int fd = open("/dev/urandom", 0 /* O_RDONLY */);
+  if (fd < 0) return -1;
+  struct snow_stat64 st;
+  if (fstat64(fd, &st) != 0 || (st.mode & 0170000) != 0020000) { close(fd); return -1; }
+  fcntl(fd, 2 /* F_SETFD */, 1 /* FD_CLOEXEC */);
+  urandom_fd = fd; urandom_rdev = st.rdev;
+  return fd;
+}
+__attribute__((constructor)) static void snow_urandom_init(void) { urandom_open(); }
+static int urandom_fill(uint8_t *p, size_t n) {
+  pthread_mutex_lock(&urandom_lock);
+  int fd = urandom_fd;
+  if (!urandom_is(fd, urandom_rdev)) fd = urandom_open();   /* the old number is not ours: don't close it */
+  while (fd >= 0 && n) {
+    ssize_t k = read(fd, p, n);
+    if (k < 0 && *__error() == 4 /* EINTR */) continue;
+    if (k <= 0) break;
+    p += k; n -= (size_t)k;
+  }
+  pthread_mutex_unlock(&urandom_lock);
+  return n ? -1 : 0;
 }
 EXPORT int getentropy(void *buf, size_t n) {
   if (n > 256) { *__error() = 5 /* EIO */; return -1; }
-  uint8_t *p = buf;
-  while (n && urandom_fd >= 0) {
-    ssize_t k = read(urandom_fd, p, n);
-    if (k <= 0) { if (k < 0 && *__error() == 4 /* EINTR */) continue; break; }
-    p += k; n -= (size_t)k;
-  }
-  if (n) arc4random_buf(p, n);
+  if (urandom_fill(buf, n)) { *__error() = 5 /* EIO */; return -1; }
   return 0;
+}
+EXPORT void arc4random_buf(void *buf, size_t n) {
+  if (urandom_fill(buf, n)) {
+    static const char m[] = "libsnow: arc4random_buf: /dev/urandom unavailable\n";
+    write(2, m, sizeof m - 1);
+    abort();
+  }
 }
 
 /* aligned_alloc (C11, 10.15): weak in Chromium 127 (Dawn), called without a check. */
