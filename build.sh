@@ -34,17 +34,22 @@ if [ ! -d "$VENDOR/$B/Chromium.app" ]; then
   rm -f "$VENDOR/$B.tar.xz"
 fi
 
-# Noto Emoji (monochrome, SIL OFL 1.1): 10.6 has no emoji font. Pinned to a google/fonts commit.
+# Emoji fonts (SIL OFL 1.1): 10.6 has none. Noto Color Emoji (CBDT bitmaps) is drawn by libsnow;
+# Noto Emoji (black and white) gives it outlines (tools/color_emoji.py). Each is pinned to a
+# commit and checked by SHA-256.
 EMOJI="$VENDOR/noto-emoji"
 FONTS=https://raw.githubusercontent.com/google/fonts/b979dba422e445492b0eb9951ac52ee0b4d648c3/ofl/notoemoji
-if [ ! -f "$EMOJI/NotoEmoji.ttf" ]; then
-  mkdir -p "$EMOJI"
-  curl -fL --proto '=https' --tlsv1.2 "$FONTS/NotoEmoji%5Bwght%5D.ttf" -o "$EMOJI/NotoEmoji.ttf.part"
-  curl -fL --proto '=https' --tlsv1.2 "$FONTS/OFL.txt" -o "$EMOJI/OFL.txt"
-  echo "de6c18832938afc99caf132b39d6a30a19bac7f2e812e28db2535b4608d27551  $EMOJI/NotoEmoji.ttf.part" \
-    | shasum -a 256 -c - >/dev/null || { echo "Noto Emoji download does not match its checksum" >&2; exit 1; }
-  mv "$EMOJI/NotoEmoji.ttf.part" "$EMOJI/NotoEmoji.ttf"
-fi
+COLOR=https://raw.githubusercontent.com/googlefonts/noto-emoji/8998f5dd683424a73e2314a8c1f1e359c19e8742/fonts
+fetch() {  # url file sha256
+  [ -f "$2" ] && return 0
+  mkdir -p "$(dirname "$2")"
+  curl -fL --proto '=https' --tlsv1.2 "$1" -o "$2.part"
+  echo "$3  $2.part" | shasum -a 256 -c - >/dev/null || { echo "$1 does not match its checksum" >&2; rm -f "$2.part"; exit 1; }
+  mv "$2.part" "$2"
+}
+fetch "$FONTS/NotoEmoji%5Bwght%5D.ttf" "$EMOJI/NotoEmoji.ttf" de6c18832938afc99caf132b39d6a30a19bac7f2e812e28db2535b4608d27551
+fetch "$FONTS/OFL.txt" "$EMOJI/OFL.txt" 500bb1ccf43df7bbb522112f9133a52b16e1c35e809632f5d8609b179152de5b
+fetch "$COLOR/NotoColorEmoji.ttf" "$EMOJI/NotoColorEmoji.ttf" 72a635cb3d2f3524c51620cdde406b217204e8a6a06c6a096ff8ed4b5fd6e27b
 
 sh "$HERE/shim/build.sh" "$LLVM" "$SL"
 mkdir -p "$HERE/out"

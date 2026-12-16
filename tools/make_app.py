@@ -2,8 +2,8 @@
 """Build Chromium-Snow.app from a Chromium Legacy release.
 usage: make_app.py <vendor Chromium.app> <out dir> <libsnow.dylib> <10.6 lib dir> <gap.json> [build] [emoji font dir]
 <build> is a version from builds.py; its expected patch sites are checked (default: the 124 build).
-<emoji font dir> holds NotoEmoji.ttf and OFL.txt (build.sh downloads them); without it pages
-show empty boxes for emoji on 10.6."""
+<emoji font dir> holds NotoColorEmoji.ttf, NotoEmoji.ttf and OFL.txt (build.sh downloads them);
+without it pages show empty boxes for emoji on 10.6."""
 import os, sys, json, glob, shutil, struct, plistlib, tarfile, stat
 from macho import MachO
 from patch_macho import patch
@@ -13,7 +13,7 @@ from fix_angle_cgl import fix as fix_angle
 from fix_dragdrop import fix as fix_dnd
 from fix_hsts import fix as fix_hsts
 from fix_features import fix as fix_feat
-from static_font import make_static
+from color_emoji import main as make_color_emoji
 from strip_signature import strip as strip_sig
 from find_offsets import find as find_offsets
 import builds
@@ -69,7 +69,9 @@ redirect.update({'_posix_spawnattr_setflags', '_syscall',
                  # 10.6 libsandbox: compile with 10.6 substitutions, 4-field profile for apply
                  '_sandbox_compile_string', '_sandbox_apply',
                  # 10.6 sandbox_set_param overruns its array (realloc in bytes, not pointers)
-                 '_sandbox_create_params', '_sandbox_set_param', '_sandbox_free_params'})
+                 '_sandbox_create_params', '_sandbox_set_param', '_sandbox_free_params',
+                 # colour emoji: the bundled font reports colour glyphs and its bitmaps' bounds (emoji.c)
+                 '_CTFontGetSymbolicTraits', '_CTFontGetBoundingRectsForGlyphs'})
 print('build %s (Chromium %s): %d symbols bind to libsnow' % (build, binfo['chromium'], len(redirect)))
 
 fw = os.path.realpath(os.path.join(C, 'Frameworks', 'Chromium Framework.framework', 'Versions', 'Current'))
@@ -159,15 +161,17 @@ for pl in [os.path.join(C, 'Info.plist')] + glob.glob(os.path.join(fw, 'Helpers'
         d['SnowChromiumLegacyBuild'] = build
     with open(pl, 'wb') as fh: plistlib.dump(d, fh, fmt=plistlib.FMT_XML)
 
-# Emoji: 10.6 has no emoji font; libsnow registers this one at start (frameworks.c)
-if emoji_dir and os.path.exists(os.path.join(emoji_dir, 'NotoEmoji.ttf')):
+# Emoji: 10.6 has no emoji font; libsnow registers this one at start and draws its colour
+# bitmaps (emoji.c). The font is Noto Color Emoji's cmap/GSUB/metrics with Noto Emoji's outlines,
+# the bitmaps a separate file (color_emoji.py). The font is static: 10.6's FontParser crashes
+# copying a font with variations (see static_font.py).
+if emoji_dir and os.path.exists(os.path.join(emoji_dir, 'NotoColorEmoji.ttf')):
     dst = os.path.join(fw, 'Resources', 'snow-emoji')
     os.makedirs(dst, exist_ok=True)
-    # static: 10.6's FontParser crashes copying a font with variations (see static_font.py)
-    with open(os.path.join(emoji_dir, 'NotoEmoji.ttf'), 'rb') as fh: font = make_static(fh.read())
-    with open(os.path.join(dst, 'NotoEmoji.ttf'), 'wb') as fh: fh.write(font)
+    # (only the black-and-white font's outlines are used: its variation tables don't matter)
+    make_color_emoji(os.path.join(emoji_dir, 'NotoColorEmoji.ttf'), os.path.join(emoji_dir, 'NotoEmoji.ttf'), dst)
+    # both fonts come from googlefonts/noto-emoji with the same OFL text (Copyright 2013 Google LLC)
     shutil.copy2(os.path.join(emoji_dir, 'OFL.txt'), os.path.join(dst, 'OFL.txt'))
-    print('emoji font: Noto Emoji (static, %d bytes) in Resources/snow-emoji' % len(font))
 else:
     print('WARNING: no emoji font given: pages will show empty boxes for emoji on 10.6')
 
