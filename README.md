@@ -6,7 +6,10 @@ It runs. On a 2011 MacBook Pro with 10.6.8 it starts, browses HTTPS sites (Wikip
 Hacker News, andersmuskens.art) and renders modern pages, fonts and images. It runs
 multi-process with Chromium's sandbox, pages are drawn and composited on the graphics card
 (WebGL included), the tab strip sits in the title bar with the traffic lights as on current
-macOS, and the FaceTime camera and the microphone work in web pages.
+macOS, and the FaceTime camera and the microphone work in web pages. Video calls work with
+screen sharing (a screen, a window or a tab), web notifications appear (Chromium's own
+pop-ups), printing goes through print preview or the system dialog (Save as PDF included),
+and emoji show in black and white.
 
 ## How
 
@@ -19,7 +22,8 @@ release for 10.7 Lion and makes its binaries load on 10.6:
    for CoreMedia/AVFoundation, Lion-era Objective-C methods (backing scale, scroll phases,
    window/screen conversion…), `syscall()` emulation for per-thread `chdir`, cross-process
    fileports, camera capture on QTKit, a CoreAudio fix, the 10.10-style integrated title bar,
-   10.7 drag sessions on 10.6's `dragImage:`, and Chromium's Seatbelt sandbox on 10.6's `libsandbox`.
+   10.7 drag sessions on 10.6's `dragImage:`, Chromium's Seatbelt sandbox on 10.6's `libsandbox`,
+   and an emoji font (Noto Emoji, which 10.6 lacks) registered in every process.
 2. **`tools/patch_macho.py`** rewrites each binary's bind tables so the missing symbols resolve
    in `libsnow`, points the CoreMedia/AVFoundation links at it, and lowers version
    requirements 10.6 can't meet.
@@ -32,9 +36,13 @@ release for 10.7 Lion and makes its binaries load on 10.6:
    fixes a limit it computes wrongly there.
 6. **`tools/fix_dragdrop.py`** fixes a crash in Chromium Legacy's drag code (a link dragged over the
    tab strip or toolbar).
-7. **`tools/strip_signature.py`** removes the (now broken) code signature from every patched
+7. **`tools/fix_features.py`** turns off one Chromium feature by default: `SystemNotifications`
+   (10.6 has no notification center, so notifications were reported shown and never appeared;
+   Chromium's own pop-ups are used instead).
+8. **`tools/strip_signature.py`** removes the (now broken) code signature from every patched
    binary, so the keychain accepts Chromium as an unsigned app and saved passwords work.
-8. **`tools/make_app.py`** assembles the app, sets `LSMinimumSystemVersion` to 10.6 and adds a
+9. **`tools/make_app.py`** assembles the app, adds the emoji font (made static by
+   `tools/static_font.py`), sets `LSMinimumSystemVersion` to 10.6 and adds a
    launcher with the flags 10.6 needs.
 
 See `docs/HOW-IT-WORKS.md` for detail and `docs/gap-report.txt` for the measured gap.
@@ -53,6 +61,7 @@ Chromium with the switches 10.6 needs and logs to `~/Library/Logs/ChromiumSnow.l
 | `SNOW_CLASSIC_TITLEBAR=1` | keep the 10.6 title bar above the tab strip |
 | `CHROMIUM_SNOW_GPU=0`, or `defaults write org.chromium.Chromium SnowGPU -bool NO` | composite in software (see GPU below) |
 | `CHROMIUM_SNOW_YT_VP9=1` | leave YouTube's format choice alone (by default a bundled extension asks for H.264 at 30 frames a second at most) |
+| `SNOW_EMOJI_FONT=0` | don't register the bundled Noto Emoji font |
 
 **GPU.** Pages are rasterized and composited on the graphics card through ANGLE's OpenGL
 backend, on 10.6's OpenGL 2.1. Measured on a 2011 MacBook Pro (Radeon HD 6750M): the WebGL
@@ -106,6 +115,13 @@ missing and warns when one differs from what was recorded for that build.
 
 ## Known issues
 
+- Emoji are black and white (Noto Emoji): 10.6 can't draw colour fonts. The emoji picker is
+  10.6's Character Viewer, Edit ▸ Special Characters… (Option-Command-T, not
+  Control-Command-Space); its Emoji category only came with 10.7.
+- Web notifications are Chromium's own pop-ups in the top-right corner of the screen (10.6 has
+  no notification center); they are not kept anywhere after they close. Growl is not used.
+- No printers were configured on the test machine: printing to a real printer has not been
+  tried (print preview, the system dialog and Save as PDF have).
 - GPU mode has WebGL 1 only, and has been tried on one graphics card (Radeon HD 6750M).
 - No hardware video decoding: 10.6's decoder API refuses the Radeon HD 6750M and the Intel HD
   3000 (it is only known to work on some NVIDIA cards). Video is decoded in software.
