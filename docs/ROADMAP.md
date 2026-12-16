@@ -16,6 +16,9 @@
 - Video frames in IOSurfaces (no extra upload): ANGLE exposes GL_EXT_texture_rg on OpenGL 2.1
 - Drag and drop: the browser UI's 10.7 drag sessions on 10.6's `dragImage:`, a crash fix for
   links dragged over the tab strip; drags in and out of pages, files from other apps, tab tear-off
+- Silent GPU process restarts under load (124 and 127): Mojo's large messages reached the GPU
+  process corrupted (10.6 copy-on-write of out-of-line message data), its browser channel
+  closed and it exited with code 0; libsnow's `mach_msg` now sends that data in private pages
 
 ## Next
 1. **GPU on other cards.** Only the Radeon HD 6750M has been tried: Intel HD 3000 (the same
@@ -34,6 +37,3 @@
    `objcsel.py`'s output for new imports and selectors, extend libsnow, and record the
    values `make_app.py` reports (`fix_dragdrop.py` prints no "drag and drop" line when its
    pattern is gone). 127 is a trunk snapshot: 124 stays the default build.
-5. **127: GPU process restarts.** In one session the GPU process was replaced twice in the first
-   two minutes (no crash report, no log line); a second session with the same steps kept one
-   GPU process. Find out what ends it.

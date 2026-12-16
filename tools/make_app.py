@@ -45,6 +45,8 @@ snow_exports = set(MachO(libsnow).exports())
 redirect = {g['sym'] for g in gap if g['kind'] == 'HARD'}
 redirect |= {g['sym'] for g in gap if g['kind'] != 'HARD' and g['sym'] in snow_exports}
 redirect.update({'_posix_spawnattr_setflags', '_syscall', '_mach_error_string', '_fileport_makeport', '_fileport_makefd',
+                 # Mojo's out-of-line message data: private pages, not copy-on-write (machmsg.c)
+                 '_mach_msg',
                  # 10.6 CoreAudio answers 'who?' for global-scope stream lists; libsnow fixes it
                  '_AudioObjectGetPropertyData', '_AudioObjectGetPropertyDataSize', '_AudioObjectHasProperty',
                  # 10.6 libsandbox: compile with 10.6 substitutions, 4-field profile for apply
