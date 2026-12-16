@@ -13,7 +13,12 @@
  *   rubber-banding at the page edge holds until that timer fires, and two-finger history
  *   swiping can't start. So for scroll events that go to web content (RenderWidgetHostViewCocoa)
  *   libsnow gives each event a 10.7 phase:
- *     finger events (_scrollPhase 0): the first Began, the rest Changed;
+ *     finger events (_scrollPhase 0): the first Began, the rest Changed. A real trackpad's
+ *       first events are a pixel or two in either direction (a sideways swipe often starts
+ *       with 0,1), and Chromium latches the whole gesture to a scroller that can move in the
+ *       Began event's direction: the page took sideways swipes meant for a scrolling box.
+ *       So finger events are held back until the fingers have moved SLOP px on one axis;
+ *       the Began event then carries the summed deltas (as 10.7's touch slop does);
  *     the finger sequence ends when the fingers leave the trackpad (a touch event with no
  *       touching fingers), at an end-gesture event, when inertia starts, when the view under
  *       the pointer changes, or 250 ms after the last finger event. Then libsnow sends that
@@ -54,6 +59,7 @@ typedef struct __CGEvent *CGEventRef;
 #define NO ((BOOL)0)
 int snprintf(char *, size_t, const char *, ...);
 char *getenv(const char *);
+long labs(long);
 int64_t CGEventGetIntegerValueField(CGEventRef, uint32_t);
 void CGEventSetIntegerValueField(CGEventRef, uint32_t, int64_t);
 void CGEventSetDoubleValueField(CGEventRef, uint32_t, double);
@@ -165,6 +171,9 @@ static int g_tracking, g_end_pending;  /* inside -trackSwipeEventWithOptions:...
 static id momentum_view;       /* the view inertia events go to (AppKit latches it) */
 static id g_pinch_view;        /* the web view a pinch was started on */
 static CGEventRef momentum_last;
+#define SLOP 4
+static struct { int on; id view; long dx, dy; } held;   /* finger events held before Began */
+static void drop_held(void) { if (held.on) { [held.view release]; held.view = nil; held.on = 0; } }
 
 static id target_view(id ev) {
   id w = [ev window];
@@ -190,6 +199,7 @@ static void send_synthetic(id view, CGEventRef base, int phase, int momentum, co
   [view scrollWheel:e];
 }
 static void end_fingers(const char *why) {
+  drop_held();
   if (!fs.active) return;
   if (g_tracking) { g_end_pending = 1; return; }   /* not while HistorySwiper tracks a swipe */
   fs.active = 0; fs.gen++;
@@ -277,7 +287,7 @@ static void ev_track_swipe(id ev, SEL c, NSUInteger opts, double min, double max
   else if (fs.active) { fs.gen++; arm_timer(); }
 }
 
-static void observe_scroll(id ev) {
+static id observe_scroll(id ev) {
   CGEventRef cg = [ev CGEvent];
   BOOL cont = cg && CGEventGetIntegerValueField(cg, fContinuous) != 0;
   NSInteger sp = [ev respondsToSelector:@selector(_scrollPhase)] ? [ev _scrollPhase] : 0;
@@ -285,7 +295,7 @@ static void observe_scroll(id ev) {
     end_fingers("other scroll event");
     gl("libsnow: gesture: scroll %s dx %.1f dy %.1f (no phase)\n", cont ? "continuous" : "wheel",
        [ev deltaX], [ev deltaY]);
-    return;
+    return ev;
   }
   long dx = (long)CGEventGetIntegerValueField(cg, fPointDelta2), dy = (long)CGEventGetIntegerValueField(cg, fPointDelta1);
   if (sp == 0) {                                     /* fingers on the trackpad */
@@ -296,7 +306,30 @@ static void observe_scroll(id ev) {
       NSPoint at = [ev locationInWindow];
       gl("libsnow: gesture: scroll px %ld,%ld to %s (window %s at %.0f,%.0f; no phase)\n", dx, dy, cname(v),
          cname([ev window]), at.x, at.y);
-      return;
+      drop_held();
+      return ev;
+    }
+    if (!fs.active) {                                /* hold back until the direction shows */
+      if (held.on && held.view != v) drop_held();
+      if (!held.on) { held.on = 1; held.view = [v retain]; held.dx = held.dy = 0; }
+      held.dx += dx; held.dy += dy;
+      if (labs(held.dx) < SLOP && labs(held.dy) < SLOP && !g_tracking) {
+        gl("libsnow: gesture: scroll px %ld,%ld held (%ld,%ld so far)\n", dx, dy, held.dx, held.dy);
+        return nil;
+      }
+      if (held.dx != dx || held.dy != dy) {          /* Began with the sum of what was held */
+        CGEventRef sum = CGEventCreateCopy(cg);
+        if (sum) {
+          CGEventSetIntegerValueField(sum, fPointDelta2, held.dx);
+          CGEventSetIntegerValueField(sum, fPointDelta1, held.dy);
+          CGEventSetDoubleValueField(sum, 94, (double)held.dx / 10);   /* FixedPtDeltaAxis2 (deltaX) */
+          CGEventSetDoubleValueField(sum, 93, (double)held.dy / 10);   /* FixedPtDeltaAxis1 (deltaY) */
+          id e = [C("NSEvent") eventWithCGEvent:sum];
+          if (e) { ev = e; cg = [ev CGEvent]; dx = held.dx; dy = held.dy; }
+          CFRelease(sum);
+        }
+      }
+      drop_held();
     }
     int phase = fs.active ? PhaseChanged : PhaseBegan;
     if (!fs.active) { fs.active = 1; fs.view = [v retain]; }
@@ -306,7 +339,7 @@ static void observe_scroll(id ev) {
     reg_put(ev, phase, PhaseNone);
     gl("libsnow: gesture: scroll px %ld,%ld phase %d\n", dx, dy, phase);
     arm_timer();
-    return;
+    return ev;
   }
   /* inertia: _scrollPhase 1 begin, 2 continue, 3 end */
   end_fingers("inertia starts");
@@ -321,7 +354,7 @@ static void observe_scroll(id ev) {
   }
   if (!momentum_view) {
     gl("libsnow: gesture: inertia %ld px %ld,%ld (no phase)\n", (long)sp, dx, dy);
-    return;
+    return ev;
   }
   reg_put(ev, PhaseNone, m);
   gl("libsnow: gesture: inertia px %ld,%ld momentum %d\n", dx, dy, m);
@@ -330,6 +363,7 @@ static void observe_scroll(id ev) {
     if (momentum_last) CFRelease(momentum_last);
     momentum_last = NULL;
   }
+  return ev;
 }
 
 /* ---- pinch ---- */
@@ -366,12 +400,11 @@ static void install_chromium_hooks(void) {
 }
 
 /* ---- -[NSApplication sendEvent:]: see every event before AppKit routes it ---- */
-static void observe(id ev) {
+static id observe(id ev) {
   NSUInteger t = [ev type];
   switch (t) {
   case kScrollWheel:
-    observe_scroll(ev);
-    break;
+    return observe_scroll(ev);
   case kBeginGesture:
     [g_begin_event release]; g_begin_event = [ev retain];
     gl("libsnow: gesture: begin\n");
@@ -401,11 +434,12 @@ static void observe(id ev) {
     if (!g_pinch_view) gl("libsnow: gesture: magnify %.4f to %s\n", [ev magnification], cname(target_view(ev)));
     break;
   }
+  return ev;
 }
 static void (*orig_send)(id, SEL, id);
 static void snow_send(id app, SEL cmd, id ev) {
   install_chromium_hooks();
-  if (ev) observe(ev);
+  if (ev && !(ev = observe(ev))) return;   /* held back (see SLOP) */
   orig_send(app, cmd, ev);
 }
 

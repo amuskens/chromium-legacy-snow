@@ -451,3 +451,4 @@ crashes one at a time:
     compositor (variable font) → static font
 18. Web notifications reported shown, never visible → `SystemNotifications` off (message center)
 19. Pinch never zoomed, inertia was lost → 10.7 scroll phases and pinch begin/end in `gestures.m`; the two-finger history swipe then crashed on `trackSwipeEventWithOptions:...` → supplied by libsnow
+20. On a real trackpad (the owner's test) sideways swipes in a scrolling box moved the page: the first finger event is often 0,1, and Chromium latches the gesture to a scroller that can move in the Began event's direction → `gestures.m` holds finger events back until they have moved 4 px on one axis, then sends one Began event with the sum
