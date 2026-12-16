@@ -87,11 +87,14 @@ for root, dirs, files in os.walk(C):
             if fh.read(4) == b'\xcf\xfa\xed\xfe': machos.append(p)
 nsig = 0
 fw_bin = os.path.join(fw, 'Chromium Framework')
-found = {'avail': [], 'angle': [], 'gs_tsd': 0, 'hsts': [], 'features': []}
+found = {'avail': [], 'angle': [], 'gs_tsd': 0, 'hsts': [], 'features': [], 'gles_dlsym': False}
 for p in sorted(machos):
     rel = os.path.relpath(snow_dst, os.path.dirname(os.path.realpath(p)))
+    # ANGLE (libGLESv2) loads OpenGL's functions with dlsym; libsnow's dlsym hands it a
+    # glReadPixels that works around 10.6 dropping reads of IOSurface textures (glreadback.c)
+    extra = {'_dlsym'} if os.path.basename(p) == 'libGLESv2.dylib' else set()
     try:
-        for line in patch(p, '@loader_path/' + rel, redirect, sl_compat):
+        for line in patch(p, '@loader_path/' + rel, redirect | extra, sl_compat):
             print('%-28s %s' % (os.path.basename(p)[:28], line))
     except Exception as e:
         print('%-28s SKIPPED: %s' % (os.path.basename(p)[:28], e))
@@ -113,6 +116,7 @@ for p in sorted(machos):
     # add keychain items on 10.6 (no Safe Storage key: "Encryption is not available")
     if strip_sig(p): nsig += 1
     if os.path.basename(p) == 'libGLESv2.dylib':
+        found['gles_dlsym'] = any(sym == '_dlsym' and lib.endswith('/libsnow.dylib') for lib, sym, _ in MachO(p).imports())
         for what in fix_angle(p):
             print('%-28s ANGLE on OpenGL 2.1: %s' % (os.path.basename(p), what))
             found['angle'].append(what)
@@ -125,6 +129,8 @@ for want in ('GetBoundsForTabStripRegion', '10.10 in _ChromeMain', '10.8 in _Chr
              'base::LaunchProcess (POSIX_SPAWN_CLOEXEC_DEFAULT)'):
     if not any(want in x for x in found['avail']):
         problems.append('availability/return patch not found: ' + want)
+if not found['gles_dlsym']:
+    problems.append("libGLESv2's dlsym not bound to libsnow: canvases would print as stale memory in GPU mode (glreadback.c)")
 if not found['hsts']:
     problems.append('HSTS preload patch not found (fix_hsts.py): http:// to preloaded sites would not be upgraded')
 for want in ('3.2 Core profile', 'fragment uniform limit'):
