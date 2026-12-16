@@ -87,7 +87,9 @@ not uploaded.
    ```
    124 is the latest release; 127 always `--prerelease`. Download the uploaded assets again and
    check them against the `.sha256` files.
-8. **After.** Tag message and README links point at the new version; note anything learnt in
+8. **After.** Update the README's *Download* section: the file names in its two links (124
+   through `releases/latest/download/`, 127 through its tag) and the image size. Tag message and
+   other README mentions point at the new version; note anything learnt in
    `docs/ROADMAP.md`.
 
 ## Security wording

@@ -1,75 +1,68 @@
-# chromium-legacy-snow
+# Chromium for Mac OS X 10.6 Snow Leopard
 
-Chromium 124 (and 127) on **Mac OS X 10.6.8 Snow Leopard** (Intel, 64-bit).
+A modern web browser for Intel Macs running **Mac OS X 10.6.8**: Chromium 124 (May 2024),
+patched to run on Snow Leopard, with graphics-card acceleration, the sandbox, video, colour
+emoji and trackpad gestures.
 
-It runs. On a 2011 MacBook Pro with 10.6.8 it starts, browses HTTPS sites (Wikipedia,
-Hacker News, andersmuskens.art) and renders modern pages, fonts and images. It runs
-multi-process with Chromium's sandbox, pages are drawn and composited on the graphics card
-(WebGL included), the tab strip sits in the title bar with the traffic lights as on current
-macOS, and the FaceTime camera and the microphone work in web pages. Video calls work with
-screen sharing (a screen, a window or a tab), web notifications appear (Chromium's own
-pop-ups), printing goes through print preview or the system dialog (Save as PDF included),
-and emoji show in colour (Noto Color Emoji), in pages, the tab strip, the omnibox and PDFs.
+## Download
 
-**Security:** this is Chromium from May 2024 on an operating system last patched in 2013. Neither
-gets security fixes any more, and every Chromium bug fixed since then (some exploited in the
-wild) is still in it. Don't use it for banking or anything sensitive. `docs/SECURITY.md` says
-what the project changes and what is weaker than on a supported Mac.
+**[⬇ Download Chromium Snow 124 (.dmg, 185 MB)](https://github.com/amuskens/chromium-legacy-snow/releases/latest/download/Chromium-Snow-124.0.6367.207.1-snow2.dmg)** — recommended
 
-## How
+- [Chromium Snow 127 (experimental)](https://github.com/amuskens/chromium-legacy-snow/releases/download/v127.0.6494.0-snow2/Chromium-Snow-127.0.6494.0-snow2.dmg): a newer 2024 trunk snapshot; installed web apps don't open in it.
+- [All releases](https://github.com/amuskens/chromium-legacy-snow/releases), with release notes,
+  `.tar.gz` versions and `.sha256` checksums.
 
-No source build. The project takes the [Chromium Legacy](https://github.com/blueboxd/chromium-legacy)
-release for 10.7 Lion and makes its binaries load on 10.6:
+**Needs:** an Intel Mac with a 64-bit processor (Core 2 Duo or later) and Mac OS X 10.6.8.
+Safari on 10.6 can no longer open most HTTPS sites, GitHub included: download the image on
+another computer and copy it over, or use any browser on the Mac that still can.
 
-1. **`libsnow.dylib`** (`shim/`) supplies what 10.6 lacks: Mach-O thread-local variables,
-   the ARC runtime (including zeroing `__weak`), libc calls such as `strnlen` and
-   `arc4random_buf`, CoreText `CTFontDrawGlyphs`, Security and LaunchServices calls, stand-ins
-   for CoreMedia/AVFoundation, Lion-era Objective-C methods (backing scale,
-   window/screen conversion…), 10.7 scroll phases and trackpad gestures, `syscall()` emulation for per-thread `chdir`, cross-process
-   fileports, camera capture on QTKit, a CoreAudio fix, the 10.10-style integrated title bar,
-   10.7 drag sessions on 10.6's `dragImage:`, Chromium's Seatbelt sandbox on 10.6's `libsandbox`,
-   and colour emoji: an emoji font registered in every process (10.6 has none), whose colour
-   bitmaps libsnow draws itself (10.6's CoreText draws no colour glyphs).
-2. **`tools/patch_macho.py`** rewrites each binary's bind tables so the missing symbols resolve
-   in `libsnow`, points the CoreMedia/AVFoundation links at it, and lowers version
-   requirements 10.6 can't meet.
-3. **`tools/fix_gs_tsd.py`** fixes Chromium's inlined thread-specific-data reads
-   (`%gs:0x0` on 10.7+ is `%gs:0x60` on 10.6).
-4. **`tools/fix_availability.py`** changes five checks in the framework: the tab strip leaves
-   room for the traffic lights, Chromium Legacy no longer forces software rendering on old
-   systems, child processes get only the file descriptors meant for them, and frames reach the
-   window as IOSurfaces (see GPU below).
-5. **`tools/fix_angle_cgl.py`** lets ANGLE's OpenGL backend start on 10.6's OpenGL 2.1 and
-   fixes a limit it computes wrongly there.
-6. **`tools/fix_dragdrop.py`** fixes a crash in Chromium Legacy's drag code (a link dragged over the
-   tab strip or toolbar).
-7. **`tools/fix_hsts.py`** turns Chromium's HSTS preload list back on (Chromium ignores it once a
-   build is 70 days old): `http://` to a preloaded site such as github.com goes to `https://`.
-8. **`tools/fix_features.py`** turns off one Chromium feature by default: `SystemNotifications`
-   (10.6 has no notification center, so notifications were reported shown and never appeared;
-   Chromium's own pop-ups are used instead).
-9. **`tools/strip_signature.py`** removes the (now broken) code signature from every patched
-   binary, so the keychain accepts Chromium as an unsigned app and saved passwords work.
-10. **`tools/make_app.py`** assembles the app, adds the emoji font and its bitmaps (made from
-   Noto Color Emoji and Noto Emoji by `tools/color_emoji.py`), sets `LSMinimumSystemVersion` to 10.6 and adds a
-   launcher with the flags 10.6 needs.
+## Install
 
-See `docs/HOW-IT-WORKS.md` for detail and `docs/gap-report.txt` for the measured gap.
+1. Open the `.dmg`.
+2. Drag **Chromium** onto the **Applications** folder in the window.
+3. Open Chromium from Applications. If 10.6 asks whether to open an application downloaded
+   from the Internet, choose Open.
+4. The first time, 10.6 may ask whether Chromium may use "Chromium Safe Storage" in your
+   keychain (where it keeps the key for saved passwords): choose **Always Allow**.
 
-## Download and install
+To check the download: `shasum -a 256 -c Chromium-Snow-124.0.6367.207.1-snow2.dmg.sha256` in
+Terminal, with the `.sha256` file from the release page next to the image. To update, drag the
+new Chromium over the old one; your profile, bookmarks and passwords stay.
 
-From the [releases](https://github.com/amuskens/chromium-legacy-snow/releases): 124 is the
-recommended build, 127 is experimental. Open `Chromium-Snow-<version>.dmg` (for example
-`Chromium-Snow-124.0.6367.207.1-snow2.dmg`), drag Chromium.app to the Applications folder and open
-it. The image also holds a short `Read Me.txt` and `Credits and Licences.txt`. Each file has a
-`.sha256` next to it: `shasum -a 256 -c Chromium-Snow-<version>.dmg.sha256` checks the download.
-The same app is in `Chromium-Snow-<version>.tar.gz`, for unpacking with `tar`.
+## What works
+
+Tested on a 2011 MacBook Pro (Radeon HD 6750M) with 10.6.8:
+
+- Modern HTTPS sites, with Chromium's own certificate checks and its HSTS list
+- Multi-process browsing with Chromium's sandbox
+- Pages and WebGL 1 drawn on the graphics card
+- Video and audio (H.264; YouTube is asked for H.264 at up to 30 frames a second)
+- Video calls with the FaceTime camera and microphone, and screen sharing
+- Colour emoji in pages, tabs, the address bar and PDFs
+- Trackpad: scrolling with inertia, pinch to zoom, two- and three-finger swipe back and forward
+- Tabs in the title bar as on current macOS, full screen, drag and drop
+- Web notifications (Chromium's own pop-ups), print preview and Save as PDF
+
+Not possible on 10.6: WebGL 2, hardware video decoding, colour emoji in menus. See
+[Known issues](#known-issues).
+
+## Security
+
+**This is Chromium from May 2024 on an operating system Apple stopped patching in 2013.**
+Neither gets security fixes any more, and every Chromium bug fixed since then (some exploited
+in the wild) is still in it. Use it to keep an old Mac useful, not for banking, work accounts or
+anything you couldn't stand to lose. [docs/SECURITY.md](docs/SECURITY.md) says what this project
+changes and what is weaker than on a supported Mac. Do turn on Settings > Privacy and security >
+Security > *Always use secure connections*.
+
+## Versions
 
 Versions are `<Chromium Legacy version>-snow<N>` (`docs/RELEASING.md`); the Finder's Get Info,
 chrome://version (`--snow-version=` in the command line) and the log show which one you have.
-Releases up to snow1 were `.tar.gz` only, named without the `-snow<N>`.
+Each release has a `.dmg` and a `.tar.gz` (the same app, for unpacking with `tar`), each with
+a `.sha256`. Releases up to snow1 were `.tar.gz` only, named without the `-snow<N>`.
 
-## Running
+## Settings
 
 The launcher starts
 Chromium with the switches 10.6 needs and logs to `~/Library/Logs/ChromiumSnow.log`.
@@ -121,6 +114,46 @@ on plain HTTP by a network attacker. Turn on Settings > Privacy and security > S
 login keychain as "Chromium Safe Storage". Because the app is unsigned, 10.6 may ask once
 after an update whether Chromium may use that key: choose Always Allow.
 
+## How it works
+
+No source build. The project takes the [Chromium Legacy](https://github.com/blueboxd/chromium-legacy)
+release for 10.7 Lion and makes its binaries load on 10.6:
+
+1. **`libsnow.dylib`** (`shim/`) supplies what 10.6 lacks: Mach-O thread-local variables,
+   the ARC runtime (including zeroing `__weak`), libc calls such as `strnlen` and
+   `arc4random_buf`, CoreText `CTFontDrawGlyphs`, Security and LaunchServices calls, stand-ins
+   for CoreMedia/AVFoundation, Lion-era Objective-C methods (backing scale,
+   window/screen conversion…), 10.7 scroll phases and trackpad gestures, `syscall()` emulation for per-thread `chdir`, cross-process
+   fileports, camera capture on QTKit, a CoreAudio fix, the 10.10-style integrated title bar,
+   10.7 drag sessions on 10.6's `dragImage:`, Chromium's Seatbelt sandbox on 10.6's `libsandbox`,
+   and colour emoji: an emoji font registered in every process (10.6 has none), whose colour
+   bitmaps libsnow draws itself (10.6's CoreText draws no colour glyphs).
+2. **`tools/patch_macho.py`** rewrites each binary's bind tables so the missing symbols resolve
+   in `libsnow`, points the CoreMedia/AVFoundation links at it, and lowers version
+   requirements 10.6 can't meet.
+3. **`tools/fix_gs_tsd.py`** fixes Chromium's inlined thread-specific-data reads
+   (`%gs:0x0` on 10.7+ is `%gs:0x60` on 10.6).
+4. **`tools/fix_availability.py`** changes five checks in the framework: the tab strip leaves
+   room for the traffic lights, Chromium Legacy no longer forces software rendering on old
+   systems, child processes get only the file descriptors meant for them, and frames reach the
+   window as IOSurfaces (see GPU below).
+5. **`tools/fix_angle_cgl.py`** lets ANGLE's OpenGL backend start on 10.6's OpenGL 2.1 and
+   fixes a limit it computes wrongly there.
+6. **`tools/fix_dragdrop.py`** fixes a crash in Chromium Legacy's drag code (a link dragged over the
+   tab strip or toolbar).
+7. **`tools/fix_hsts.py`** turns Chromium's HSTS preload list back on (Chromium ignores it once a
+   build is 70 days old): `http://` to a preloaded site such as github.com goes to `https://`.
+8. **`tools/fix_features.py`** turns off one Chromium feature by default: `SystemNotifications`
+   (10.6 has no notification center, so notifications were reported shown and never appeared;
+   Chromium's own pop-ups are used instead).
+9. **`tools/strip_signature.py`** removes the (now broken) code signature from every patched
+   binary, so the keychain accepts Chromium as an unsigned app and saved passwords work.
+10. **`tools/make_app.py`** assembles the app, adds the emoji font and its bitmaps (made from
+   Noto Color Emoji and Noto Emoji by `tools/color_emoji.py`), sets `LSMinimumSystemVersion` to 10.6 and adds a
+   launcher with the flags 10.6 needs.
+
+See `docs/HOW-IT-WORKS.md` for detail and `docs/gap-report.txt` for the measured gap.
+
 ## Building
 
 Any machine with Python 3 and an LLVM release (clang + ld64.lld). No macOS SDK.
@@ -169,10 +202,10 @@ missing and warns when one differs from what was recorded for that build.
 - Drag and drop (pages, bookmarks, tabs, two windows, downloads to the Finder) has been tried
   with synthetic mouse drags on one machine, in 124 and 127 (see `docs/HOW-IT-WORKS.md`), not by
   hand.
-- Trackpad gestures (scrolling with inertia, pinch to zoom, two- and three-finger swipes back and
-  forward) have been checked with synthetic events only. 10.6 has no smart zoom (two-finger
-  double tap) and no "natural" scroll direction. `defaults write org.chromium.Chromium
-  SnowSwipeNavigation -bool NO` turns the two-finger swipe off.
+- Trackpad gestures: scrolling has been checked by hand on a real trackpad; pinch, swipes and
+  the other gestures with synthetic events. 10.6 has no smart zoom (two-finger double tap) and
+  no "natural" scroll direction. `defaults write org.chromium.Chromium SnowSwipeNavigation
+  -bool NO` turns the two-finger swipe off.
 
 `docs/ROADMAP.md` has the next steps.
 
