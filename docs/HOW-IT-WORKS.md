@@ -158,6 +158,11 @@ What needed libsnow is the browser UI's own drags (`views::DragDropClientMac`), 
   after `beginDraggingSession...` returns and quits it in `draggingSession:endedAtPoint:...`,
   so libsnow delivers that callback from the run loop after the drag. Starting the drag itself
   from a timer instead did not work: the drag ended at once without reaching any window.
+- File promises (`com.apple.pasteboard.promised-file-*` types) stay with the provider, since
+  asking for them writes the file. Neither build produces them in a views drag, though:
+  `OSExchangeDataProviderMac::SetFileContents` is an empty stub in both, and a download dragged
+  out of the downloads bubble carries its path (`public.file-url`, `NSFilenamesPboardType`), so
+  that path in `dragging.m` has not run.
 - `draggingSourceOperationMaskForLocal:` asks the 10.7 source, but takes Move and Delete out of
   the mask for other applications: views answers `NSDragOperationEvery`, and the 10.6 Finder
   *moved* a file when a `file://` page's location icon was dropped on a folder.
@@ -168,8 +173,32 @@ an image, selected text and the location icon dropped into a page, a text field,
 bar and the tab strip (opens a tab); files dropped into a page and on `<input type=file>`
 (`DataTransfer.files`, `change` event); links, images, text and the location icon dragged to
 another application and to the Finder (a `.webloc`, the image file, a text clipping, a copy of
-the page's file); a tab torn off into its own window and dropped back. `SNOW_DND_LOG=1` logs
-the drags libsnow runs and what the browser's drag destinations answer.
+the page's file); a tab torn off into its own window and dropped back.
+
+Then, in both 124 and 127 (a helper extension read the results through `chrome.bookmarks`,
+`chrome.tabs` and `chrome.downloads`):
+
+- bookmarks: reordered on the bar; dropped on a folder button; dropped into a folder's menu that
+  opened while hovering over it; dragged out of a folder's menu back to the bar; dropped on a
+  page (`text/uri-list`); dragged to another application (URL, title and Chromium's bookmark
+  types) and to the Finder (a `.webloc`; the bookmark stays, the operation is Copy/Generic);
+- a link dragged from a page onto the bookmarks bar adds a bookmark;
+- tabs: reordered within the strip; dragged out of one window into another window's strip;
+- a link dragged from one window's page onto the other window's tab strip (new tab or, on a
+  tab, that tab navigates) and onto its page (opens in a new tab there; tried in 124);
+- 127: a link dragged over and dropped on the tab strip (the `GetURLs` fix) opens a tab, no crash;
+- a download dragged out of the downloads bubble to another application (`public.file-url`,
+  `NSFilenamesPboardType`) and to the Finder, which copies the file (the original stays).
+
+Two things that looked like failures are Chromium's own behaviour: a folder menu opened by
+hovering during a drag closes after 1.2 s unless the drag enters it (`kCloseOnExitTime`), which
+on the throttled test machine took a short, quick path into the menu; and a tab dragged
+sideways past the last tab and the new tab button leaves the `TabStrip` view's bounds and tears
+off into a new window (same in 124 and 127).
+
+`SNOW_DND_LOG=1` logs the drags libsnow runs, what the browser's drag destinations answer,
+which views register as destinations, and once a second during a views drag the app's visible
+windows (level, ignoresMouseEvents, child or not, registered types).
 
 ## 4. Builds
 
