@@ -145,8 +145,6 @@ static CGPoint win_point_to_screen(id_t w, SEL_t c, CGPoint p) {
 static CGPoint win_point_from_screen(id_t w, SEL_t c, CGPoint p) {
   (void)c; return MSG(CGPoint, id_t, SEL_t, CGPoint)(w, SEL("convertScreenToBase:"), p);
 }
-static CGFloat ev_dx(id_t e, SEL_t c) { (void)c; return MSG(CGFloat, id_t, SEL_t)(e, SEL("deltaX")); }
-static CGFloat ev_dy(id_t e, SEL_t c) { (void)c; return MSG(CGFloat, id_t, SEL_t)(e, SEL("deltaY")); }
 static id_t ibeam(id_t s, SEL_t c) { (void)s; (void)c; return MSG(id_t, id_t, SEL_t)((id_t)CLS("NSCursor"), SEL("IBeamCursor")); }
 static BOOL str_contains(id_t s, SEL_t c, id_t other) {
   (void)c;
@@ -252,6 +250,23 @@ static void snow_orderWindow(id_t w, SEL_t c, NSInteger place, NSInteger rel) {
   if (place == 0 /* NSWindowOut */) detach_from_parent(w);
   orig_orderWindow(w, c, place, rel);
 }
+/* Emoji in the browser's own UI (tab titles, omnibox, bookmarks): gfx::GetFallbackFont asks
+   for the family "Apple Color Emoji" (10.7+) for any text with emoji, through
+   -[NSFontManager fontWithFamily:traits:weight:size:]. Where 10.6 has no such family, answer
+   with the Noto Emoji that libsnow registers (frameworks.c). Blink's emoji-presentation
+   lookup uses the same family name and gets the same font. */
+static id_t (*orig_fontWithFamily)(id_t, SEL_t, id_t, NSUInteger, NSInteger, CGFloat);
+static id_t snow_fontWithFamily(id_t fm, SEL_t c, id_t family, NSUInteger traits, NSInteger weight, CGFloat size) {
+  id_t f = orig_fontWithFamily(fm, c, family, traits, weight, size);
+  if (!f && family && MSG(BOOL, id_t, SEL_t, id_t)(family, SEL("isEqualToString:"), (id_t)@"Apple Color Emoji"))
+    f = orig_fontWithFamily(fm, c, (id_t)@"Noto Emoji", traits, weight, size);
+  return f;
+}
+static void font_fixes(void) {
+  void *m = class_getInstanceMethod(objc_getClass("NSFontManager"), SEL("fontWithFamily:traits:weight:size:"));
+  if (m) orig_fontWithFamily = method_setImplementation(m, (void *)snow_fontWithFamily);
+}
+
 static void window_fixes(void) {
   Class_t c = objc_getClass("NSWindow");
   void *m = class_getInstanceMethod(c, SEL("orderOut:"));
@@ -278,6 +293,7 @@ __attribute__((constructor)) static void snow_objc_init(void) {
   private_hooks();
   color_fixes();
   window_fixes();
+  font_fixes();
   const char *inert[] = {"NSPopover", "NSDraggingItem", "SnowDraggingSession", "CIDetector", "AVCaptureDevice",
     "AVCaptureDeviceDiscoverySession", "AVCaptureDeviceInput", "AVCapturePhotoOutput",
     "AVCapturePhotoSettings", "AVCaptureSession", "AVCaptureStillImageOutput",
@@ -314,14 +330,7 @@ __attribute__((constructor)) static void snow_objc_init(void) {
   add("NSResponder", 0, "encodeRestorableStateWithCoder:", nop1, "v@:@");
   add("NSResponder", 0, "restoreStateWithCoder:", nop1, "v@:@");
   add("NSResponder", 0, "invalidateRestorableState", nop, "v@:");
-  /* Scrolling: 10.6 mice report line deltas only */
-  add("NSEvent", 0, "hasPreciseScrollingDeltas", no, "c@:");
-  add("NSEvent", 0, "scrollingDeltaX", ev_dx, "d@:");
-  add("NSEvent", 0, "scrollingDeltaY", ev_dy, "d@:");
-  add("NSEvent", 0, "momentumPhase", zero_i, "Q@:");
-  add("NSEvent", 0, "phase", zero_i, "Q@:");
-  add("NSEvent", 0, "isDirectionInvertedFromDevice", no, "c@:");
-  add("NSEvent", 1, "isSwipeTrackingFromScrollEventsEnabled", no, "c@:");
+  /* Scrolling and trackpad gestures (NSEvent phases, precise deltas...): gestures.m */
   /* Views */
   add("NSView", 0, "setTranslatesAutoresizingMaskIntoConstraints:", nop1, "v@:c");
   add("NSView", 0, "removeConstraints:", nop1, "v@:@");

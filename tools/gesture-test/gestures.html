@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>Trackpad test</title>
+<style>
+body { margin: 0; font: 15px "Lucida Grande", Helvetica, sans-serif; background: #f4f1ea; color: #222; }
+#panel { position: fixed; top: 0; left: 0; right: 0; background: #23415a; color: #fff; padding: 8px 14px;
+         z-index: 9; box-shadow: 0 2px 6px rgba(0,0,0,.3); }
+#panel b { color: #ffd76e; }
+#panel .row { margin: 2px 0; white-space: nowrap; overflow: hidden; }
+#page { font-size: 40px; font-weight: bold; float: right; margin-left: 20px; }
+main { padding: 150px 30px 30px; }
+section { background: #fff; border: 1px solid #ccc; border-radius: 6px; padding: 14px 18px; margin: 0 0 22px; max-width: 760px; }
+h2 { margin: 0 0 8px; font-size: 18px; }
+#hbox { overflow-x: auto; overflow-y: hidden; border: 2px dashed #7a9; height: 120px; white-space: nowrap; }
+#hbox div { display: inline-block; width: 150px; height: 96px; margin: 8px 4px; background: #cde; text-align: center; line-height: 96px; font-size: 28px; }
+.stripe { height: 140px; border-bottom: 1px solid #ddd; padding-left: 10px; color: #999; font-size: 26px; line-height: 140px; }
+a.big { display: inline-block; padding: 10px 18px; background: #23415a; color: #fff; text-decoration: none; border-radius: 6px; margin-right: 8px; }
+button { font-size: 15px; padding: 6px 12px; }
+</style></head>
+<body>
+<div id="panel">
+  <div id="page">Page ?</div>
+  <div class="row">Wheel events: <b id="wn">0</b> &nbsp; last &Delta;x <b id="wdx">0</b> &Delta;y <b id="wdy">0</b> mode <b id="wmode">-</b> ctrl <b id="wctrl">-</b> &nbsp; sum &Delta;y <b id="wsum">0</b></div>
+  <div class="row">Scroll position: x <b id="sx">0</b> y <b id="sy">0</b> &nbsp; box x <b id="bx">0</b> &nbsp; zoom (pinch) <b id="zoom">1.00</b> &nbsp; history length <b id="hl">0</b></div>
+  <div class="row">Last burst: <b id="burst">-</b></div>
+</div>
+<main>
+<section>
+  <h2>1. Navigation pages</h2>
+  <p>This is <b id="pname">page ?</b>. To make history to go back and forward in, open the next page:</p>
+  <p><a class="big" id="next" href="#">Open the next page &rarr;</a> <button onclick="resetAll()">Reset counters</button></p>
+  <p>Back / forward with gestures: <b>three fingers</b> left/right (10.6's own swipe), or <b>two fingers</b> left/right
+  over this text (Chromium's history swipe: an arrow appears at the edge, release when it fills).</p>
+</section>
+<section>
+  <h2>2. Sideways scrolling box</h2>
+  <p>Scroll sideways with two fingers <b>inside the dashed box</b>; the box scrolls, not the page.</p>
+  <div id="hbox"></div>
+</section>
+<section>
+  <h2>3. Pinch</h2>
+  <p>Pinch out with two fingers to zoom in (zoom number in the blue bar goes above 1), pinch in to zoom back to 1.00.
+  Text should stay sharp after a moment.</p>
+</section>
+<section>
+  <h2>4. Long page</h2>
+  <p>Scroll up and down; flick to let it glide. At the very top or bottom the page may stretch a little and spring back.</p>
+</section>
+<div id="stripes"></div>
+</main>
+<script>
+var log = window.__log = [];
+var q = location.search.match(/p=(\d+)/), page = q ? +q[1] : 1;
+document.getElementById('page').textContent = 'Page ' + page;
+document.getElementById('pname').textContent = 'page ' + page;
+document.getElementById('next').href = location.pathname + '?p=' + (page + 1);
+document.title = 'Trackpad test - page ' + page;
+var visits = JSON.parse(sessionStorage.getItem('visits') || '[]');
+visits.push(page); sessionStorage.setItem('visits', JSON.stringify(visits));
+window.__visits = visits;
+var hb = document.getElementById('hbox');
+for (var i = 1; i <= 30; i++) { var d = document.createElement('div'); d.textContent = i; hb.appendChild(d); }
+var st = document.getElementById('stripes');
+for (var i = 1; i <= 60; i++) { var d = document.createElement('div'); d.className = 'stripe'; d.textContent = 'line ' + i; st.appendChild(d); }
+var $ = function (id) { return document.getElementById(id); };
+var n = 0, sum = 0, burstStart = 0, burstN = 0, burstY = 0, burstX = 0, lastT = 0, burstTimer = 0;
+addEventListener('wheel', function (e) {
+  n++; sum += e.deltaY;
+  var t = performance.now();
+  log.push({t: Math.round(t), dx: e.deltaX, dy: e.deltaY, mode: e.deltaMode, ctrl: e.ctrlKey, tgt: e.target.id || e.target.className || e.target.tagName});
+  if (log.length > 2000) log.shift();
+  if (t - lastT > 400) { burstStart = t; burstN = 0; burstY = 0; burstX = 0; }
+  lastT = t; burstN++; burstY += e.deltaY; burstX += e.deltaX;
+  $('wn').textContent = n; $('wdx').textContent = e.deltaX.toFixed(1); $('wdy').textContent = e.deltaY.toFixed(1);
+  $('wmode').textContent = ['pixels', 'lines', 'pages'][e.deltaMode]; $('wctrl').textContent = e.ctrlKey ? 'yes (pinch)' : 'no';
+  $('wsum').textContent = Math.round(sum);
+  clearTimeout(burstTimer);
+  burstTimer = setTimeout(function () {
+    $('burst').textContent = burstN + ' events in ' + Math.round(lastT - burstStart) + ' ms, total Δx ' + Math.round(burstX) + ' Δy ' + Math.round(burstY);
+  }, 450);
+}, {passive: true});
+function upd() {
+  $('sx').textContent = Math.round(scrollX); $('sy').textContent = Math.round(scrollY);
+  $('bx').textContent = Math.round(hb.scrollLeft);
+  $('zoom').textContent = (window.visualViewport ? visualViewport.scale : 1).toFixed(2);
+  $('hl').textContent = history.length;
+}
+setInterval(upd, 100); addEventListener('scroll', upd);
+if (window.visualViewport) visualViewport.addEventListener('resize', upd);
+function resetAll() { n = 0; sum = 0; log.length = 0; $('wn').textContent = 0; $('wsum').textContent = 0; $('burst').textContent = '-'; }
+window.__state = function () {
+  return {page: page, visits: visits, n: n, sum: sum, sx: scrollX, sy: scrollY, box: hb.scrollLeft,
+          scale: window.visualViewport ? visualViewport.scale : 1, hl: history.length, last: log.slice(-5)};
+};
+</script>
+</body></html>
