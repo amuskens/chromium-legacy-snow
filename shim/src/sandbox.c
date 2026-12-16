@@ -11,10 +11,12 @@
  *    zeroed four-field copy.
  *  - 10.6's SBPL compiler lacks some filters and operations newer profiles use. The
  *    compile wrapper retries, defining each name 10.6 reports as unbound:
- *      operations -> an operation that is then given only filters that match nothing
+ *      operations -> the allow rules naming it lose that operation (a rule left with no
+ *                    operation goes); any deny rules get file-read-metadata instead
  *      filters    -> a filter that matches nothing (a path that cannot exist)
  *    so a substitution can only make the profile stricter, never looser. Each one is
- *    logged as "libsnow: sandbox: 10.6 lacks NAME".
+ *    logged as "libsnow: sandbox: 10.6 lacks NAME". (10.6 does not mediate those
+ *    operations at all: IOKit user clients, iokit-set-properties, device-microphone.)
  *  - 10.6's sandbox_set_param() grows its key/value array with realloc(ptr, 2 * capacity)
  *    bytes where it means pointers, so a third parameter already writes past the block
  *    (heap corruption; Chromium passes ~20). libsnow supplies create/set/free_params with
@@ -128,11 +130,30 @@ static void strip_forms(char *t, const char *head) {
   }
 }
 
+static int drop_allow_at(char *t, size_t at);
+
+/* Drop every allow rule that uses a "(HEAD ...)" filter. */
+static void drop_allow_with(char *t, const char *head) {
+  size_t hl = strlen(head);
+  for (char *q = t; (q = strstr(q, head)); q++) {
+    if (q == t || q[-1] != '(' || ident_char(q[hl])) continue;
+    drop_allow_at(t, q - t);
+  }
+}
+
 /* Source rewrites for 10.6:
  *  - (deny default (with no-log)) -> (deny default)
- *  - 10.6 can't filter POSIX shared memory by name or sockets by domain/protocol; Apple's own
- *    10.6 profiles allow those operations unfiltered, so the filters are removed (the rule
- *    stays). This is the one place a 10.6 profile is broader than Chromium's. */
+ *  - 10.6 can't filter POSIX shared memory by name (ipc-posix-shm is one operation, with no
+ *    name filter) or sockets by domain/protocol.
+ *    Shared memory: the rules that name segments are dropped, except in the audio service,
+ *    where CoreAudio needs its AudioIO segments and the rule becomes unfiltered (as in
+ *    Apple's own 10.6 profiles). The renderer's and network service's (notifyd's and the
+ *    keychain's segments, cfprefs' on 10.9+) are not needed on 10.6. The GPU profile allows
+ *    ipc-posix-shm unfiltered itself.
+ *    Sockets: the network service's system-socket rule (AF_ROUTE, AF_SYSTEM control) loses its
+ *    filters and allows all system sockets; control-name goes from its network-outbound
+ *    rule, whose other filters stay. These two are where a 10.6 profile is broader than
+ *    Chromium's. */
 static char *rewrite(const char *src) {
   buf b = {0};
   const char *from = "(deny default (with no-log))";
@@ -141,8 +162,13 @@ static char *rewrite(const char *src) {
     if (!q) { bstr(&b, p); break; }
     bput(&b, p, q - p); bstr(&b, "(deny default)"); p = q + strlen(from);
   }
-  static const char *unfiltered[] = {"ipc-posix-name", "ipc-posix-name-regex", "ipc-posix-name-prefix",
-                                     "socket-domain", "socket-protocol", "socket-type", "control-name"};
+  static const char *shm_names[] = {"ipc-posix-name", "ipc-posix-name-regex", "ipc-posix-name-prefix"};
+  int audio = strstr(b.p, "com.apple.audio.coreaudiod") != NULL;
+  for (unsigned i = 0; i < 3; i++) {
+    if (!audio) drop_allow_with(b.p, shm_names[i]);
+    strip_forms(b.p, shm_names[i]);   /* audio; elsewhere only in deny rules: denies more */
+  }
+  static const char *unfiltered[] = {"socket-domain", "socket-protocol", "socket-type", "control-name"};
   for (unsigned i = 0; i < sizeof unfiltered / sizeof *unfiltered; i++) strip_forms(b.p, unfiltered[i]);
   /* a require-all/require-any left with no filters goes too (10.6: "requires at least one") */
   for (int changed = 1; changed;) {
@@ -158,6 +184,48 @@ static char *rewrite(const char *src) {
       }
   }
   return b.p;
+}
+
+/* Replace the balanced form starting at t[i] with #f (a no-op that keeps "(if c A B)" an if
+   with two branches), keeping newlines so compiler line numbers still map. */
+static void blank_form(char *t, size_t i) {
+  size_t n = strlen(t);
+  int depth = 0;
+  for (size_t j = i; j < n; j++) {
+    char c = t[j];
+    if (c == '"') { t[j] = ' '; j++; while (j < n && t[j] != '"') { if (t[j] != '\n') t[j] = ' '; j++; } if (j < n) t[j] = ' '; continue; }
+    if (c == '(') depth++;
+    else if (c == ')') depth--;
+    if (t[j] != '\n') t[j] = ' ';
+    if (depth == 0) break;
+  }
+  t[i] = '#'; t[i + 1] = 'f';
+}
+
+/* Remove operation NAME from every "(allow OP... filters)" rule; a rule that names only NAME
+   goes. Returns how many rules were changed. */
+static int strip_allow_op(char *t, const char *name) {
+  size_t n = strlen(t), nl = strlen(name);
+  int changed = 0;
+  for (size_t i = 0; i < n; i++) {
+    if (t[i] == ';') { while (i < n && t[i] != '\n') i++; continue; }
+    if (t[i] == '"') { i++; while (i < n && t[i] != '"') { if (t[i] == '\\') i++; i++; } continue; }
+    if (t[i] != '(' || strncmp(t + i, "(allow", 6) || ident_char(t[i + 6])) continue;
+    size_t hits[16]; int nops = 0, nhits = 0;
+    for (size_t k = i + 6;;) {
+      while (k < n && (t[k] == ' ' || t[k] == '\t' || t[k] == '\n')) k++;
+      if (k >= n || !ident_char(t[k])) break;
+      size_t e = k; while (e < n && ident_char(t[e])) e++;
+      nops++;
+      if (e - k == nl && !strncmp(t + k, name, nl) && nhits < 16) hits[nhits++] = k;
+      k = e;
+    }
+    if (!nhits) continue;
+    changed++;
+    if (nhits == nops) blank_form(t, i);
+    else for (int h = 0; h < nhits; h++) memset(t + hits[h], ' ', nl);
+  }
+  return changed;
 }
 
 /* Find the "(allow ..." form that contains byte offset `at` (skipping strings, #"..."
@@ -182,15 +250,7 @@ static int drop_allow_at(char *t, size_t at) {
     }
   }
   if (best == (size_t)-1) return 0;
-  int depth = 0;
-  for (size_t j = best; j < n; j++) {
-    char c = t[j];
-    if (c == '"') { t[j] = ' '; j++; while (j < n && t[j] != '"') { if (t[j] != '\n') t[j] = ' '; j++; } if (j < n) t[j] = ' '; continue; }
-    if (c == '(') depth++;
-    else if (c == ')') depth--;
-    if (t[j] != '\n') t[j] = ' ';
-    if (depth == 0) break;
-  }
+  blank_form(t, best);
   return 1;
 }
 static size_t line_offset(const char *t, int line) {
@@ -253,9 +313,14 @@ static sb_profile *compile_for_10_6(const char *src, void *params, char **err) {
     }
     char m[300], d[400];
     if (used_as_operation(body, name)) {
-      /* any real operation: its rules only ever get "never" filters below or none at all */
+      /* Allow rules for it go: defined as some other operation, an unfiltered
+         "(allow NAME)" (the GPU profile has (allow iokit-set-properties) below 10.9) would
+         allow that one everywhere. What is left are deny rules: file-read-metadata there
+         only ever denies more. */
+      int k = strip_allow_op(body, name);
+      snprintf(m, sizeof m, "libsnow: sandbox: 10.6 lacks operation %s (%d allow rules)\n", name, k);
+      if (!used_as_operation(body, name)) { slog(m); free(e); continue; }
       snprintf(d, sizeof d, "(define %s file-read-metadata)\n", name);
-      snprintf(m, sizeof m, "libsnow: sandbox: 10.6 lacks operation %s\n", name);
     } else {
       snprintf(d, sizeof d, "(define (%s . args) (literal \"" SB_NEVER "\"))\n", name);
       snprintf(m, sizeof m, "libsnow: sandbox: 10.6 lacks filter %s\n", name);
