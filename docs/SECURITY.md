@@ -136,7 +136,8 @@ The 10.6 libraries in `sl-libs` are only linked against, never shipped.
   current CRLSet).
 - **GPU mode** (the default) gives web pages WebGL on 10.6's OpenGL 2.1 drivers, with Chromium's
   GPU blocklist turned off (`--ignore-gpu-blocklist`): it knows nothing this old. The drivers are
-  2011 code reachable from any page; the GPU process is sandboxed. `CHROMIUM_SNOW_GPU=0` uses
+  2011 code reachable from any page; the GPU process is sandboxed. It stays the default because
+  without it video and scrolling are too slow to use on these Macs. `CHROMIUM_SNOW_GPU=0` uses
   SwiftShader instead.
 - **Web fonts** are parsed by 10.6's font code (after Chromium's OpenType sanitizer, in the
   sandboxed renderer).

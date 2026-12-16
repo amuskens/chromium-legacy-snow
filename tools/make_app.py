@@ -114,9 +114,11 @@ for want in ('GetBoundsForTabStripRegion', '10.10 in _ChromeMain', '10.8 in _Chr
 for want in ('3.2 Core profile', 'fragment uniform limit'):
     if not any(want in x for x in found['angle']):
         problems.append('ANGLE patch not found: ' + want + ' (GPU mode would fail; software mode still works)')
-if found['gs_tsd'] != expect.get('gs_tsd', found['gs_tsd']):
-    print('WARNING: %d %%gs TSD reads patched in the framework, %d expected for %s: check fix_gs_tsd.py'
-          % (found['gs_tsd'], expect['gs_tsd'], build))
+# The %gs TSD fix is a pattern over all of __text, not anchored to functions: a different count
+# means it matched something it shouldn't, or missed a read that would crash. Stop either way.
+if 'gs_tsd' in expect and found['gs_tsd'] != expect['gs_tsd']:
+    problems.append('%d %%gs TSD reads patched in the framework, %d expected: check fix_gs_tsd.py'
+                    % (found['gs_tsd'], expect['gs_tsd']))
 offsets = find_offsets(fw_bin)
 for k, v in offsets.items():
     print('%-28s %s = %s' % ('Chromium Framework', k, hex(v) if v is not None else 'NOT FOUND'))

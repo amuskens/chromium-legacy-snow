@@ -69,7 +69,9 @@ OpenGL 2.1 can't do: **WebGL 2** (pages that need it, such as current three.js, 
 nothing) and hardware video decoding. Software mode (`CHROMIUM_SNOW_GPU=0`, or the
 `defaults` line above when you start the app from the Finder) composites on the CPU and
 runs WebGL 1 and 2 in SwiftShader, slowly. If the GPU process keeps crashing, Chromium
-falls back to software by itself.
+falls back to software by itself. GPU mode means web pages reach 10.6's 2011 OpenGL drivers
+through WebGL (with Chromium's GPU blocklist turned off, since it knows nothing this old); the
+GPU process is sandboxed. If you'd rather not take that risk, use software mode.
 
 **Sandbox on 10.6.** Renderers, GPU, network and utility processes run under Chromium's own
 profiles, compiled by 10.6's `libsandbox`. Where 10.6 lacks a filter or operation, libsnow
@@ -82,6 +84,11 @@ also lets it reach securityd and coreservicesd; window server access stays denie
 driver needs more, `SNOW_SANDBOX_AUDIO=0` runs the audio service unsandboxed. Child processes
 get only the descriptors Chromium hands them (10.6 has no `POSIX_SPAWN_CLOEXEC_DEFAULT`; libsnow
 emulates it). Still experimental: don't rely on it for banking or anything sensitive.
+
+**Turn on HTTPS-only.** These builds don't apply Chromium's built-in list of sites that must
+always use HTTPS (HSTS preload), so a network attacker could keep a first visit on plain HTTP.
+Turn on Settings > Privacy and security > Security > *Always use secure connections*. See
+`docs/SECURITY.md`.
 
 **Saved passwords.** Passwords and cookies are encrypted with a key Chromium keeps in your
 login keychain as "Chromium Safe Storage". Because the app is unsigned, 10.6 may ask once
