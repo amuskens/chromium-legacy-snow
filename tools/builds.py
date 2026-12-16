@@ -9,8 +9,12 @@ reaches a test machine. 'sha256' is the hash of the release archive as first dow
 GitHub release assets can be replaced (the 124 one sits under the moving 'stable' tag) and
 Chromium Legacy's binaries are only ad-hoc signed, so build.sh refuses an archive that differs.
 
+Release versions: <Chromium Legacy version>-<VERSION>, e.g. 124.0.6367.207.1-snow2. The
+repository's VERSION file holds the snow release ('snow2'), shared by both builds; raise it for
+every release. The GitHub tag is v<release version>. Field 'release' prints it.
+
 usage: builds.py <version or alias> [field]   (prints the field, or everything)"""
-import sys
+import os, sys
 
 BUILDS = {
     # stable release for 10.7 (tag 'stable')
@@ -31,6 +35,18 @@ BUILDS = {
 ALIASES = {'124': '124.0.6367.207.1', '127': '1303823', '127.0.6494.0': '1303823'}
 DEFAULT = '124.0.6367.207.1'
 
+def snow_release():
+    """The VERSION file: 'snow<N>'."""
+    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'VERSION')) as fh:
+        r = fh.read().strip()
+    if not (r.startswith('snow') and r[4:].isdigit()):
+        sys.exit('VERSION must be snow<N>, not %r' % r)
+    return r
+
+def release(v):
+    """e.g. 124.0.6367.207.1-snow2: file names, Info.plist, the launcher's log line."""
+    return '%s-%s' % (get(v)[1]['out'], snow_release())
+
 def get(v):
     v = ALIASES.get(v, v)
     if v not in BUILDS: sys.exit('unknown build %s (known: %s)' % (v, ', '.join(list(BUILDS) + list(ALIASES))))
@@ -39,6 +55,7 @@ def get(v):
 if __name__ == '__main__':
     v, b = get(sys.argv[1] if len(sys.argv) > 1 else DEFAULT)
     if len(sys.argv) > 2:
-        print(v if sys.argv[2] == 'name' else b[sys.argv[2]])
+        f = sys.argv[2]
+        print(v if f == 'name' else release(v) if f == 'release' else b[f])
     else:
         print(v, b)

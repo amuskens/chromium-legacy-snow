@@ -4,14 +4,18 @@ MacBinary for the Wrightly bridge. SOURCE_DATE_EPOCH, if set, is every member's 
 header carries no time or name. usage: package.py <app> <out.tar.gz>"""
 import sys, os, tarfile, gzip, hashlib
 from macbinary import wrap
+from make_dmg import executable, junk
 app, out = sys.argv[1], sys.argv[2]
 epoch = os.environ.get('SOURCE_DATE_EPOCH')
 def norm(ti):
     ti.uid = ti.gid = 501; ti.uname = ti.gname = ''
     if epoch: ti.mtime = int(epoch)
-    if ti.isdir() or ti.mode & 0o100: ti.mode = (ti.mode & ~0o777) | 0o755
+    if junk(os.path.basename(ti.name)): return None
+    # modes from the contents, not the file system (exFAT has none): see make_dmg.py
+    if ti.isdir() or ti.issym() or (ti.isfile() and executable(os.path.join(os.path.dirname(app), ti.name))):
+        ti.mode = (ti.mode & ~0o777) | 0o755
     else: ti.mode = (ti.mode & ~0o777) | 0o644
-    return None if os.path.basename(ti.name).startswith('._') else ti
+    return ti
 with open(out, 'wb') as raw, gzip.GzipFile(filename='', mode='wb', fileobj=raw, compresslevel=1, mtime=0) as gz, \
         tarfile.open(fileobj=gz, mode='w', format=tarfile.GNU_FORMAT) as t:
     t.add(app, arcname=os.path.basename(app), filter=norm)

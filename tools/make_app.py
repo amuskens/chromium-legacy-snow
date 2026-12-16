@@ -16,12 +16,14 @@ from fix_features import fix as fix_feat
 from color_emoji import main as make_color_emoji
 from strip_signature import strip as strip_sig
 from find_offsets import find as find_offsets
-import builds
+import builds, release_files
 
 src, outdir, libsnow, sl, gapj = sys.argv[1:6]
 build, binfo = builds.get(sys.argv[6] if len(sys.argv) > 6 else builds.DEFAULT)
 emoji_dir = sys.argv[7] if len(sys.argv) > 7 else None
 expect = binfo['expect']
+release = builds.release(build)     # e.g. 124.0.6367.207.1-snow2 (VERSION file)
+here = os.path.dirname(os.path.abspath(__file__))
 problems = []      # required patch sites not found: the app would not work on 10.6
 app = os.path.join(outdir, 'Chromium.app')
 if os.path.exists(app):
@@ -165,6 +167,10 @@ for pl in [os.path.join(C, 'Info.plist')] + glob.glob(os.path.join(fw, 'Helpers'
         d['SnowWindowHostOffset'] = offsets['host_offset'] or 0
         d['SnowDraggableSlot'] = offsets['draggable_slot'] or 0
         d['SnowChromiumLegacyBuild'] = build
+        # shown by the Finder's Get Info (10.6 reads CFBundleGetInfoString)
+        d['SnowVersion'] = release
+        d['CFBundleGetInfoString'] = ('Chromium Snow %s: Chromium Legacy %s for Mac OS X 10.6. '
+                                      'Credits and licences: Resources/CREDITS.txt, chrome://credits' % (release, build))
     with open(pl, 'wb') as fh: plistlib.dump(d, fh, fmt=plistlib.FMT_XML)
 
 # Emoji: 10.6 has no emoji font; libsnow registers this one at start and draws its colour
@@ -178,11 +184,20 @@ if emoji_dir and os.path.exists(os.path.join(emoji_dir, 'NotoColorEmoji.ttf')):
     make_color_emoji(os.path.join(emoji_dir, 'NotoColorEmoji.ttf'), os.path.join(emoji_dir, 'NotoEmoji.ttf'), dst)
     # both fonts come from googlefonts/noto-emoji with the same OFL text (Copyright 2013 Google LLC)
     shutil.copy2(os.path.join(emoji_dir, 'OFL.txt'), os.path.join(dst, 'OFL.txt'))
+    # Noto Color Emoji's own copy (fonts/LICENSE in googlefonts/noto-emoji): the same OFL 1.1
+    if os.path.exists(os.path.join(emoji_dir, 'OFL-NotoColorEmoji.txt')):
+        shutil.copy2(os.path.join(emoji_dir, 'OFL-NotoColorEmoji.txt'), os.path.join(dst, 'OFL-NotoColorEmoji.txt'))
+    else:
+        print('WARNING: OFL-NotoColorEmoji.txt missing: the colour font\'s licence file is not shipped')
 else:
     print('WARNING: no emoji font given: pages will show empty boxes for emoji on 10.6')
 
+# Credits and licences (Chromium, Chromium Legacy, this project, the emoji fonts); Chromium's
+# third-party notices are chrome://credits, inside resources.pak
+shutil.copy2(os.path.join(here, '..', 'CREDITS.txt'), os.path.join(C, 'Resources', 'CREDITS.txt'))
+
 # YouTube: prefer H.264 (cheap to decode in software) over VP9/AV1
-ext_src = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'extensions', 'youtube-h264')
+ext_src = os.path.join(here, '..', 'extensions', 'youtube-h264')
 shutil.copytree(ext_src, os.path.join(C, 'Resources', 'snow-youtube-h264'), dirs_exist_ok=True,
                 ignore=shutil.ignore_patterns('._*'))
 
@@ -190,8 +205,9 @@ shutil.copytree(ext_src, os.path.join(C, 'Resources', 'snow-youtube-h264'), dirs
 launcher = os.path.join(C, 'MacOS', 'Chromium-Snow')
 with open(launcher, 'w') as fh:
     fh.write('''#!/bin/sh
-# Chromium for Mac OS X 10.6 (chromium-legacy-snow). Starts the real browser with the flags
-# Snow Leopard needs and logs to ~/Library/Logs/ChromiumSnow.log.
+# Chromium Snow %(release)s: Chromium for Mac OS X 10.6 (chromium-legacy-snow).
+# Starts the real browser with the flags Snow Leopard needs and logs to
+# ~/Library/Logs/ChromiumSnow.log.
 # Pages are drawn and composited on the graphics card, through ANGLE's OpenGL backend on
 # 10.6's OpenGL 2.1 (WebGL 1 only). To composite in software instead (WebGL 1 and 2 through
 # SwiftShader), set CHROMIUM_SNOW_GPU=0 or run
@@ -207,13 +223,14 @@ DIR="$(cd "$(dirname "$0")" && pwd)"
 LOG="$HOME/Library/Logs/ChromiumSnow.log"
 # The log can name pages and files: readable by this user only.
 ( umask 077; touch "$LOG" ); chmod 600 "$LOG" 2>/dev/null
-echo "=== $(date) ===" >> "$LOG"
+echo "=== $(date) === Chromium Snow %(release)s" >> "$LOG"
 # (Chromium Legacy adds the software switches itself below 10.10; fix_availability.py turns
 # that off so that the choice is made here.)
 # GPU: --ignore-gpu-blocklist because Chromium's list knows nothing this old. Decoded video
 # frames go to the card in IOSurfaces (NV12), which needs GL_ARB_texture_rg; if video is black
 # on a card whose driver lacks it, add --disable-gpu-memory-buffer-video-frames to
 # CHROMIUM_SNOW_FLAGS.
+# --snow-version does nothing in Chromium: it shows the release on chrome://version (Command Line).
 SOFT="--disable-gpu --disable-gpu-compositing --use-gl=angle --use-angle=swiftshader-webgl"
 GPU="--use-gl=angle --use-angle=gl --ignore-gpu-blocklist"
 [ "$(defaults read org.chromium.Chromium SnowGPU 2>/dev/null)" = 0 ] && GPU="$SOFT"
@@ -223,9 +240,11 @@ GPU="--use-gl=angle --use-angle=gl --ignore-gpu-blocklist"
 # CHROMIUM_SNOW_YT_VP9=1 turns this off.
 EXT="--load-extension=$DIR/../Resources/snow-youtube-h264"
 [ "$CHROMIUM_SNOW_YT_VP9" = 1 ] && EXT="--no-default-browser-check"
-exec "$DIR/Chromium" $GPU "$EXT" --enable-logging=stderr --v=0 $CHROMIUM_SNOW_FLAGS "$@" >> "$LOG" 2>&1
-''')
+exec "$DIR/Chromium" --snow-version=%(release)s $GPU "$EXT" --enable-logging=stderr --v=0 $CHROMIUM_SNOW_FLAGS "$@" >> "$LOG" 2>&1
+''' % {'release': release})
 os.chmod(launcher, 0o755)
+# next to the app (and in the .tar.gz and disk image): Read Me.txt, Credits and Licences.txt
+release_files.write(outdir, build)
 if problems:
     for x in problems: print('ERROR:', x)
     sys.exit('%s built, but %d required patch site(s) were not found in %s' % (app, len(problems), build))
