@@ -24,6 +24,9 @@
 - Colour emoji: Noto Color Emoji's bitmaps drawn by libsnow's `CTFontDrawGlyphs` for a font that
   reports `kCTFontColorGlyphsTrait`, with Noto Emoji's outlines for everything else that draws
   it; in pages, canvas, tab titles, the omnibox and PDFs, in 124 and 127
+- Printing canvases in GPU mode (124 and 127): 10.6's OpenGL dropped the readback of an
+  IOSurface another context drew, and the printout showed stale memory; libsnow's
+  `glReadPixels` for ANGLE primes the read and zero-fills the destination (`glreadback.c`)
 - Web notifications: Chromium's message-center pop-ups (`SystemNotifications` off)
 - Checked as working without changes: screen sharing (`getDisplayMedia`: screen, window, tab) in
   a WebRTC call, print preview, Save as PDF and the system print dialog
@@ -51,12 +54,17 @@
    `objcsel.py`'s output for new imports and selectors, extend libsnow, and record the
    values `make_app.py` reports (`fix_dragdrop.py` prints no "drag and drop" line when its
    pattern is gone). 127 is a trunk snapshot: 124 stays the default build.
-5. **Printing canvases in GPU mode.** A `<canvas>` prints empty (original 124 build) or as
-   stripes of stale pixels (with colour emoji drawn earlier): the print path's readback of the
-   accelerated canvas doesn't get its pixels. Canvases print correctly with
-   `--disable-accelerated-2d-canvas`. Find where the readback goes wrong (likely the shared
-   image or transfer buffer it reads isn't written on 10.6's GL), or drop canvas acceleration
-   while printing. Same in 127.
+5. **Colour emoji in native menus.** History, Bookmarks, Window and Dock menu items are drawn
+   by AppKit (Carbon menus on 10.6), whose text drawing never calls `CTFontDrawGlyphs`, so their
+   emoji are the font's black-and-white outlines. What does work on 10.6 (PyObjC test): an
+   `attributedTitle` with an `NSTextAttachment` image draws the image in colour, and the text
+   still turns white when the item is highlighted. Doing that for Chromium means replacing emoji
+   in titles with images: segmenting emoji sequences (ZWJ, skin tones, flags) without HarfBuzz,
+   rendering each with libsnow's bitmaps at the menu font's size, and hooking where titles are set
+   (`HistoryMenuBridge`, `BookmarkMenuBridge`; AppKit itself for the Window and Dock menus). The
+   title AppKit then reports contains U+FFFC for each image, which VoiceOver reads as
+   "attachment" and type-to-select can't match. Not done: the risk to every menu's accessibility
+   outweighs colour in a few titles.
 6. **By hand**: answer a notification permission prompt and use a pop-up's settings button;
    pick a source in the screen-sharing picker; insert a character from the Character Viewer
    into a page; print to a real printer; colour emoji in print preview's own preview pane, in a

@@ -128,6 +128,20 @@ data, by its `head` table and glyph count matching the bundled file; a web font'
 read by libsnow beyond that comparison, and a font that matched by copying ours would only get
 our bitmaps. `SNOW_COLOR_EMOJI=0` leaves out the bitmaps and ImageIO.
 
+**GPU readbacks** (`glreadback.c`). 10.6's OpenGL silently drops a `glReadPixels` of an
+IOSurface texture in a context that hasn't used the surface's current contents, with no GL
+error, so Chromium reported success and used whatever its buffer held. Printing a `<canvas>`
+in GPU mode put that memory in the PDF (stale glyphs and vertex data from the renderer's
+transfer buffer). The same read can serve `toDataURL` of an accelerated canvas, which returns
+the pixels to the page's script: in the test it returned a near-empty image before the fix
+(946 bytes of data URL, 3078 after). The memory is the same renderer's, so no cross-site leak
+was shown, but uninitialised memory must not reach a page or a printout. libsnow's `glReadPixels` for ANGLE now makes the read work (a one-pixel read and
+a flush first) and zero-fills the destination beforehand when its size is certain, so a read
+that is still dropped yields transparent pixels. Upstream Chromium also ignores readback
+*failures* (`kDisableErrorHandlingForReadback`, on by default; crbug.com/40058879): when the GPU
+process dies during a readback, `getImageData` can return uninitialised memory (seen once on the
+test Mac, after a debugging build crashed the GPU process). That is unchanged here, as upstream.
+
 **Trackpad swipes** (`gestures.m`). The 10.7 swipe tracker is emulated with a short nested
 event loop that only takes scroll and gesture events. Chromium's tasks run during it, so the
 handler block is copied for the duration (as AppKit does), keeping what it captured alive if
