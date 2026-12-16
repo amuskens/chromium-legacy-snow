@@ -24,6 +24,14 @@ os.makedirs(outdir, exist_ok=True)
 shutil.copytree(src, app, symlinks=True, ignore=shutil.ignore_patterns('._*', '_CodeSignature'))
 C = os.path.join(app, 'Contents')
 
+# Chromium's updater helper (installed with SMJobBless as a root launchd daemon when the user asks
+# for automatic updates for all users). There is no Chromium updater for this app and 10.6 could
+# not install it (the app is unsigned, Info.plist has no SMPrivilegedExecutables): it is dead
+# weight that runs as root if it ever runs, so it is not shipped.
+for helper in glob.glob(os.path.join(C, 'Library', 'LaunchServices', '*UpdaterPrivilegedHelper*')):
+    os.remove(helper)
+    print('removed', os.path.relpath(helper, C))
+
 # 10.6 compatibility versions
 sl_compat = {}
 for f in glob.glob(sl + '/*'):
@@ -157,6 +165,8 @@ with open(launcher, 'w') as fh:
 #  SNOW_CLASSIC_TITLEBAR=1   keep the 10.6 title bar above the tab strip
 DIR="$(cd "$(dirname "$0")" && pwd)"
 LOG="$HOME/Library/Logs/ChromiumSnow.log"
+# The log can name pages and files: readable by this user only.
+( umask 077; touch "$LOG" ); chmod 600 "$LOG" 2>/dev/null
 echo "=== $(date) ===" >> "$LOG"
 # (Chromium Legacy adds the software switches itself below 10.10; fix_availability.py turns
 # that off so that the choice is made here.)
