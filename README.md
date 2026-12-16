@@ -110,8 +110,9 @@ missing and warns when one differs from what was recorded for that build.
 - No hardware video decoding.
 - In full screen the View menu's "Enter Full Screen" item stays disabled (seen with 127);
   leave full screen with Control-Command-F, or Esc for a page's full screen.
-- Drag and drop has been tried with synthetic mouse drags on one machine (see `docs/HOW-IT-WORKS.md`);
-  dragging bookmarks has not been tried.
+- Drag and drop (pages, bookmarks, tabs, two windows, downloads to the Finder) has been tried
+  with synthetic mouse drags on one machine, in 124 and 127 (see `docs/HOW-IT-WORKS.md`), not by
+  hand.
 
 `docs/ROADMAP.md` has the next steps.
 

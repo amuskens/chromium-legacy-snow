@@ -19,7 +19,8 @@
  *     drag ended at once). views::DragDropClientMac spins a nested base::RunLoop *after*
  *     beginDragging... returns and quits it from draggingSession:endedAtPoint:operation:, so
  *     that callback is delivered from the run loop after the drag, not from inside it.
- * SNOW_DND_LOG=1 logs the drags and what the browser's drag destinations answer. */
+ * SNOW_DND_LOG=1 logs the drags, what the browser's drag destinations answer, which views
+ * register for drags, and the app's visible windows once a second during a views drag. */
 #include "snow.h"
 typedef signed char BOOL;
 typedef long NSInteger;
@@ -75,7 +76,18 @@ extern id_t NSEventTrackingRunLoopMode, NSModalPanelRunLoopMode;  /* AppKit */
 - (void)draggingSession:(id)s movedToPoint:(NSPoint)p;
 - (void)draggingSession:(id)s endedAtPoint:(NSPoint)p operation:(NSDragOperation)op;
 - (BOOL)ignoreModifierKeysForDraggingSession:(id)s;
+- (id)windows; - (NSInteger)level; - (BOOL)ignoresMouseEvents; - (BOOL)isVisible; - (id)parentWindow;
+- (NSRect)frame; - (NSInteger)windowNumber; - (id)contentView; - (id)registeredDraggedTypes;
++ (id)scheduledTimerWithTimeInterval:(double)t target:(id)o selector:(SEL)s userInfo:(id)u repeats:(BOOL)r;
++ (id)sharedApplication; + (id)currentRunLoop; - (void)addTimer:(id)t forMode:(id)m; - (void)invalidate;
 @end
+
+extern void *class_getInstanceMethod(Class_t, SEL_t);
+extern void *method_getImplementation(void *);
+extern void *method_setImplementation(void *, void *);
+extern const char *class_getName(Class_t);
+extern Class_t class_getSuperclass(Class_t);
+extern const char *sel_getName(SEL);
 
 static int dnd_log_on = -1;
 static void dlog_str(const char *what, id str);
@@ -257,6 +269,29 @@ static void dlog_str(const char *what, id str) {
   if (n > 0) write(2, buf, (size_t)n);
 }
 
+/* SNOW_DND_LOG: the app's windows once a second during a drag (what could be a destination) */
+static id g_dump_timer;
+EXPORT_CLASS @interface SnowDragDumper : NSObject @end
+@implementation SnowDragDumper
+- (void)dump:(id)t {
+  (void)t;
+  id ws = [[C("NSApplication") sharedApplication] windows];
+  for (NSUInteger i = 0; i < [ws count]; i++) {
+    id w = [ws objectAtIndex:i];
+    if (![w isVisible]) continue;
+    NSRect f = [w frame];
+    id cv = [w contentView];
+    char buf[300];
+    int n = snprintf(buf, sizeof buf, "libsnow: dnd win %s #%ld level %ld ignoresMouse %d parent %d %.0f,%.0f %.0fx%.0f content %s types %lu\n",
+                     class_getName((Class_t)object_getClass((id_t)w)), (long)[w windowNumber], (long)[w level],
+                     (int)[w ignoresMouseEvents], [w parentWindow] != nil, f.origin.x, f.origin.y, f.size.width, f.size.height,
+                     cv ? class_getName((Class_t)object_getClass((id_t)cv)) : "-",
+                     cv ? (unsigned long)[[cv registeredDraggedTypes] count] : 0UL);
+    if (n > 0) write(2, buf, (size_t)n);
+  }
+}
+@end
+
 /* -[NSView beginDraggingSessionWithItems:event:source:] */
 static id begin_session(id view, SEL cmd, id items, id event, id source) {
   (void)cmd;
@@ -275,7 +310,8 @@ static id begin_session(id view, SEL cmd, id items, id event, id source) {
     id prov = [[[SnowPasteboardProvider alloc] initWithWriter:w] autorelease];
     /* Data is written now: 10.6's drag destinations don't see types that are only promised
        through a data provider. The Pasteboard Manager's file promises are the exception (asking
-       for them writes the file), so they stay with the provider. */
+       for them writes the file), so they stay with the provider. (Neither 124 nor 127 makes
+       one in a views drag: SetFileContents is a stub there; downloads carry their path.) */
     id lazy = [C("NSMutableArray") arrayWithCapacity:2];
     for (NSUInteger t = 0; t < [types count]; t++) {
       id type = [types objectAtIndex:t];
@@ -300,17 +336,17 @@ static id begin_session(id view, SEL cmd, id items, id event, id source) {
   s->event = [event retain];
   s->pasteboard = [pb retain];
   s->animates = YES;
+  if (dnd_log_on > 0) {
+    id d = [[[SnowDragDumper alloc] init] autorelease];
+    g_dump_timer = [C("NSTimer") scheduledTimerWithTimeInterval:1.0 target:d selector:@selector(dump:) userInfo:nil repeats:YES];
+    [[C("NSRunLoop") currentRunLoop] addTimer:g_dump_timer forMode:(id)NSEventTrackingRunLoopMode];
+  }
   [s snowRun];
+  if (g_dump_timer) { [g_dump_timer invalidate]; g_dump_timer = nil; }
   return [s autorelease];
 }
 
 /* SNOW_DND_LOG=1: log what drag destinations in the browser are asked and answer. */
-extern void *class_getInstanceMethod(Class_t, SEL_t);
-extern void *method_getImplementation(void *);
-extern void *method_setImplementation(void *, void *);
-extern const char *class_getName(Class_t);
-extern Class_t class_getSuperclass(Class_t);
-extern const char *sel_getName(SEL);
 #define NLOG 16
 static struct { const char *cls, *sel; IMP_t orig; } logged[NLOG];
 static NSUInteger dest_log(id self, SEL cmd, id info, int k) {
@@ -336,6 +372,18 @@ static void log_ended(id self, SEL cmd, id img, NSPoint p, NSUInteger op) {
   if (n > 0) write(2, buf, (size_t)n);
   orig_ended(self, cmd, img, p, op);
 }
+/* SNOW_DND_LOG: which views register as drag destinations */
+static void (*orig_register)(id, SEL, id);
+static void log_register(id self, SEL cmd, id types) {
+  char buf[300];
+  id w = [self window];
+  int n = snprintf(buf, sizeof buf, "libsnow: dnd %s (window %s) registerForDraggedTypes: %lu types, first %s\n",
+                   class_getName((Class_t)object_getClass((id_t)self)),
+                   w ? class_getName((Class_t)object_getClass((id_t)w)) : "none", (unsigned long)[types count],
+                   [types count] ? [[types objectAtIndex:0] UTF8String] : "-");
+  if (n > 0) write(2, buf, (size_t)n);
+  orig_register(self, cmd, types);
+}
 static void log_destinations(void) {
   const char *cls[] = {"WebContentsViewCocoa", "BridgedContentView"};
   const char *sel[] = {"draggingEntered:", "draggingUpdated:", "draggingExited:", "prepareForDragOperation:",
@@ -346,6 +394,8 @@ static void log_destinations(void) {
   Class_t wc = objc_getClass("WebContentsViewCocoa");
   void *em = wc ? class_getInstanceMethod(wc, sel_registerName("draggedImage:endedAt:operation:")) : NULL;
   if (em) orig_ended = method_setImplementation(em, (void *)log_ended);
+  void *rm = class_getInstanceMethod(objc_getClass("NSView"), sel_registerName("registerForDraggedTypes:"));
+  if (rm) orig_register = method_setImplementation(rm, (void *)log_register);
   for (int i = 0; i < 2; i++) for (int j = 0; j < 7 && k < NLOG; j++) {
     Class_t c = objc_getClass(cls[i]);
     void *m = c ? class_getInstanceMethod(c, sel_registerName(sel[j])) : NULL;

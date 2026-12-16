@@ -25,10 +25,10 @@
 2. **Audio drivers.** The audio sandbox was tested with the Digidesign driver installed but no
    Digidesign hardware attached; check with an Mbox connected and with other drivers' HAL
    plug-ins (`SNOW_SANDBOX_AUDIO=0` is the fallback).
-3. **Drag and drop leftovers**: try bookmark drags, reordering tabs and drags between two browser
-   windows by hand; dragging from an `<img>` to the Finder uses Chromium Legacy's file promise and worked,
-   but the Pasteboard Manager promise path in libsnow (used by views drags carrying a file) has
-   not been exercised.
+3. **Drag and drop by hand.** Every case in HOW-IT-WORKS (*Drag and drop*) passed with synthetic
+   drags in 124 and 127; try them with a real mouse and trackpad, on a machine that isn't
+   throttled. libsnow's lazy path for Pasteboard Manager file promises is not reached by either
+   build (see there): exercise it if a newer build's views drags ever carry file contents.
 4. **Newer Chromium Legacy builds.** 1303823 (127.0.6494.0, May 2024) is the newest there is.
    For a new one: add it to `tools/builds.py`, build, read `out/gap-<version>.txt` and
    `objcsel.py`'s output for new imports and selectors, extend libsnow, and record the
