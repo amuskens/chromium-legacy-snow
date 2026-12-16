@@ -30,6 +30,7 @@ guards. The 10.7 ones it can't guard (Lion was its floor) are implemented in `sh
 | `sandbox.c` | `sandbox_init_with_parameters` (10.7) from 10.6's libsandbox; a correct `sandbox_set_param` (10.6's grows its array in bytes, not pointers, and corrupts the heap); a 4-field profile for `sandbox_apply`; and a compile wrapper that adapts profiles to 10.6: unbound filters → match-nothing, unbound operations → harmless operation with match-nothing filters, `subpath` without trailing slash, shm-name/socket-domain filters removed, allow rules 10.6 rejects dropped, libsnow's fileport sockets allowed. The audio profile also allows `mach-lookup` of `com.apple.SecurityServer` and `com.apple.CoreServices.coreservicesd`, for HAL plug-ins that check in with LaunchServices; `SNOW_SANDBOX_AUDIO=0` replaces it with `(allow default)`. |
 | `frameworks.c` | `CTFontCopyVariationAxesInternal`, web-font descriptors from data, Security and LaunchServices fallbacks, CoreMedia stubs. |
 | `emoji.c` | The bundled emoji font, registered for the process at load, and its colour bitmaps: `CTFontDrawGlyphs` (via `CGContextShowGlyphsAtPositions` for outlines), `CTFontGetSymbolicTraits` and `CTFontGetBoundingRectsForGlyphs` for it (see *Emoji* below). |
+| `glreadback.c` | ANGLE's `glReadPixels` on 10.6's OpenGL: a read of an IOSurface texture another context drew is dropped by the driver, so libsnow first reads one pixel and flushes, and zeroes the destination when its extent is certain. Reached through a `dlsym` that only libGLESv2 binds to (see GPU 9). |
 | `dragging.m` | Drags started by Chromium's views (location icon, bookmarks, links and files dragged from the browser UI): `NSDraggingItem` and `-[NSView beginDraggingSessionWithItems:event:source:]` (10.7) on 10.6's `-dragImage:at:offset:event:pasteboard:source:slideBack:`. A session object is the 10.6 drag source and forwards to Chromium's 10.7 `NSDraggingSource` methods. See *Drag and drop* below. |
 | `gestures.m` | Trackpad scrolling and gestures: 10.7 scroll phases for web content, `scrollingDeltaX/Y` and `hasPreciseScrollingDeltas`, pinch start/end for `RenderWidgetHostViewCocoa`, `trackSwipeEventWithOptions:...` for the two-finger history swipe. See *Trackpad* below. |
 | `compat.m` | Stub classes (NSPopover, CIDetector, AVCapture*), string constants, 10.7 methods added at load (only where 10.6 doesn't respond), NSColorSpaceColor component accessors, private AppKit hooks Chromium swizzles, child-window ordering fix, "Apple Color Emoji" → the bundled emoji font in `NSFontManager` (see *Emoji*). |
@@ -177,6 +178,34 @@ MacBook Pro by starting a second instance with `--remote-debugging-port` and rea
    the szone ("incorrect checksum for freed object", a GL driver `calloc` on the CVDisplayLink
    thread); no run without it did. So it was not shipped. The cost the profile shows is not
    simply lock time; what made whole-pipeline CPU go up was not found.
+9. **Readbacks of IOSurfaces (printing canvases).** A `<canvas>` printed in GPU mode came out
+   empty (a new buffer) or as stripes of whatever memory held before, often emoji glyphs and
+   vertex data; print preview showed grey boxes. It printed correctly with
+   `--disable-accelerated-2d-canvas`. Printing snapshots the accelerated canvas and reads it back
+   (`MakeUnaccelerated` → `MailboxTextureBacking::GetSkImageViaReadback` → Skia's `readPixels` in
+   the renderer → `glReadPixels` in the GPU process, into the command buffer's transfer buffer).
+   A debug libsnow that logged ANGLE's and OpenGL's `glReadPixels` showed the call reaching the
+   driver with a complete framebuffer, BGRA/`GL_UNSIGNED_BYTE`, no pack buffer and no GL error,
+   and nothing written. A PyObjC test with plain CGL contexts found the driver bug: a
+   `glReadPixels` or `glGetTexImage` of a texture bound to an IOSurface
+   (`CGLTexImageIOSurface2D`) in a context that hasn't used the surface's current contents
+   returns at once and writes nothing; the next read works once a read has been issued and the
+   context flushed (a flush or `glFinish` alone, before any read, doesn't help); a new write to
+   the surface from another context starts it over. Blits, copies and sampling always see the
+   right pixels, which is why the canvas showed on screen and `getImageData` (which copies the
+   region first) worked. Nothing failed, so Chromium reported success and used the stale memory.
+
+   `glreadback.c` fixes it under ANGLE: ANGLE loads OpenGL's functions with `dlsym`, and
+   `make_app.py` binds libGLESv2's `dlsym` (one lazy bind) to libsnow's, which returns the real
+   symbol for everything except OpenGL.framework's `glReadPixels`. For a read into client memory
+   the wrapper reads one pixel into a scratch buffer and flushes before the real read, and
+   zeroes the destination first when its size is certain (RGBA/BGRA bytes, no row length or
+   skips), so a read that is still dropped gives transparent pixels rather than old memory.
+   `make_app.py` stops if the bind is missing. `SNOW_GL_READBACK_FIX=0` turns the wrapper off.
+   Measured on the MacBook Pro (124, the same app with and without the wrapper): canvas 2D
+   drawing and WebGL frames unchanged (60 frames: 994–1267 against 1024–1255 ms, 975–993
+   against 975–992 ms), `toDataURL` unchanged, WebGL `readPixels` about 0.5 ms slower per call
+   (100 one-pixel reads 333 against 286 ms).
 
 ### Drag and drop
 
@@ -354,6 +383,18 @@ Outlines (every other font, and emoji in black and white) now keep the context's
 after the font's own, as `CTFontDrawGlyphs` does; it used to be replaced by the font's matrix.
 Text in pages measured the same either way (13 to 27.7 px, fractional sizes included).
 
+**Text-style characters.** Characters that are emoji but text by default, such as ❤ U+2764 and
+☺ U+263A, are drawn as text unless followed by U+FE0F, as upstream: Blink only asks for the
+emoji font for emoji presentation, and otherwise takes the system's fallback for the text's font.
+Compared with Chrome 159 on macOS 27 (`CSS.getPlatformFontsForNode`, same test page): ❤ comes
+from Zapf Dingbats in both; ☺ from Helvetica for Helvetica in both, and for Times from Times
+New Roman there and STSong on 10.6, whose Times New Roman lacks it (Heiti SC for Lucida Grande):
+black and white either way. With U+FE0F both are colour (Apple Color Emoji there, Noto Color Emoji
+here); with U+FE0E text. Nothing to change.
+
+**Native menus** (History, Bookmarks, Window, Dock) stay black and white: AppKit draws their
+titles without `CTFontDrawGlyphs` (ROADMAP, *Next*).
+
 `SNOW_COLOR_EMOJI=0` registers the same font without the bitmaps (black and white);
 `SNOW_EMOJI_FONT=0` registers none.
 
@@ -361,8 +402,8 @@ Text in pages measured the same either way (13 to 27.7 px, fractional sizes incl
 flags, keycaps, rotated and translucent text), form controls, canvas `fillText` (130 px and
 rotated; colour emoji ignore the fill colour, as on current macOS), tab titles and the omnibox,
 and printing (`Page.printToPDF`, which goes through the print compositor like print preview):
-emoji are colour images in the PDF. A `<canvas>` doesn't print right in GPU mode, emoji or
-not (README, *Known issues*).
+emoji are colour images in the PDF. A `<canvas>` printed as stale memory in GPU mode, emoji
+or not, until the readback fix (GPU 9).
 
 **Cost**, measured in 124 on the throttled MacBook Pro with 1162 different emoji (one run each,
 fresh profile; before = the black-and-white build, mono = this build with `SNOW_COLOR_EMOJI=0`):
@@ -403,7 +444,7 @@ involved (nor installed on the test machine).
 
 ### Printing
 
-Works without changes, apart from the emoji font above (emoji are colour images in the PDF). Command-P opens print preview (its
+Works without changes, apart from the emoji font above (emoji are colour images in the PDF) and, in GPU mode, canvases (GPU 9). Command-P opens print preview (its
 PDF is made by the sandboxed print compositor); with no printer set up its destination is
 Save as PDF, and printing writes the PDF (tried with `--kiosk-printing`, which saves to the
 download folder without asking). "Print using system dialog…" (Option-Command-P) opens 10.6's
@@ -545,3 +586,8 @@ crashes one at a time:
     `kCTFontColorGlyphsTrait`; in PDFs they were black and white (the print compositor's copy of
     the font has no URL) → also recognized by its `head` table; ✨ ❤️ #️⃣ still came from
     Helvetica, Zapf Dingbats and Lucida Grande → `availableMembersOfFontFamily:` alias
+22. A `<canvas>` printed in GPU mode came out empty or as stale memory (print preview: grey
+    boxes) → 10.6's OpenGL drops the first `glReadPixels` of an IOSurface another context drew;
+    `glreadback.c` (GPU 9). Checked in 124 and 127 with `Page.printToPDF` and print preview's
+    Save as PDF (`window.print()` with `--kiosk-printing`), with and without emoji drawn first
+    and after `getImageData`

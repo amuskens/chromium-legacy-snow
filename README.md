@@ -72,6 +72,7 @@ Chromium with the switches 10.6 needs and logs to `~/Library/Logs/ChromiumSnow.l
 | `CHROMIUM_SNOW_YT_VP9=1` | leave YouTube's format choice alone (by default a bundled extension asks for H.264 at 30 frames a second at most) |
 | `SNOW_COLOR_EMOJI=0` | emoji in black and white (the bundled font's outlines, not its colour bitmaps) |
 | `SNOW_EMOJI_FONT=0` | don't register the bundled emoji font at all (emoji show as boxes) |
+| `SNOW_GL_READBACK_FIX=0` | turn off the GPU readback workaround (diagnosis only: printed canvases then show stale memory) |
 
 **GPU.** Pages are rasterized and composited on the graphics card through ANGLE's OpenGL
 backend, on 10.6's OpenGL 2.1. Measured on a 2011 MacBook Pro (Radeon HD 6750M): the WebGL
@@ -135,18 +136,16 @@ missing and warns when one differs from what was recorded for that build.
 
 ## Known issues
 
-- Emoji in native menus (History, Bookmarks, the Window menu) are black and white: AppKit draws
-  those, with the emoji font's outlines. The emoji picker is
+- Emoji in native menus (History, Bookmarks, the Window and Dock menus) are black and white:
+  AppKit draws those with the emoji font's outlines and never reaches libsnow's colour drawing
+  (see `docs/ROADMAP.md`). Characters that are text by default (❤ U+2764, ☺ U+263A) are black
+  and white unless followed by U+FE0F, as in Chrome on current macOS. The emoji picker is
   10.6's Character Viewer, Edit ▸ Special Characters… (Option-Command-T, not
   Control-Command-Space); its Emoji category only came with 10.7.
 - Web notifications are Chromium's own pop-ups in the top-right corner of the screen (10.6 has
   no notification center); they are not kept anywhere after they close. Growl is not used.
 - No printers were configured on the test machine: printing to a real printer has not been
   tried (print preview, the system dialog and Save as PDF have).
-- `<canvas>` elements print wrong in GPU mode: empty, or stripes of stale pixels (often from
-  emoji drawn earlier) where the canvas should be. With
-  `CHROMIUM_SNOW_FLAGS=--disable-accelerated-2d-canvas` canvases print correctly (emoji
-  included). Seen in 124 and 127; the rest of the page prints fine.
 - GPU mode has WebGL 1 only, and has been tried on one graphics card (Radeon HD 6750M).
 - No hardware video decoding: 10.6's decoder API refuses the Radeon HD 6750M and the Intel HD
   3000 (it is only known to work on some NVIDIA cards). Video is decoded in software.
