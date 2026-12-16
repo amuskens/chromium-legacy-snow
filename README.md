@@ -16,8 +16,8 @@ release for 10.7 Lion and makes its binaries load on 10.6:
 1. **`libsnow.dylib`** (`shim/`) supplies what 10.6 lacks: Mach-O thread-local variables,
    the ARC runtime (including zeroing `__weak`), libc calls such as `strnlen` and
    `arc4random_buf`, CoreText `CTFontDrawGlyphs`, Security and LaunchServices calls, stand-ins
-   for CoreMedia/AVFoundation, Lion-era Objective-C methods (backing scale, scroll phases,
-   window/screen conversion…), `syscall()` emulation for per-thread `chdir`, cross-process
+   for CoreMedia/AVFoundation, Lion-era Objective-C methods (backing scale,
+   window/screen conversion…), 10.7 scroll phases and trackpad gestures, `syscall()` emulation for per-thread `chdir`, cross-process
    fileports, camera capture on QTKit, a CoreAudio fix, the 10.10-style integrated title bar,
    10.7 drag sessions on 10.6's `dragImage:`, and Chromium's Seatbelt sandbox on 10.6's `libsandbox`.
 2. **`tools/patch_macho.py`** rewrites each binary's bind tables so the missing symbols resolve
@@ -113,6 +113,10 @@ missing and warns when one differs from what was recorded for that build.
   leave full screen with Control-Command-F, or Esc for a page's full screen.
 - Drag and drop has been tried with synthetic mouse drags on one machine (see `docs/HOW-IT-WORKS.md`);
   dragging bookmarks has not been tried.
+- Trackpad gestures (scrolling with inertia, pinch to zoom, two- and three-finger swipes back and
+  forward) have been checked with synthetic events only. 10.6 has no smart zoom (two-finger
+  double tap) and no "natural" scroll direction. `defaults write org.chromium.Chromium
+  SnowSwipeNavigation -bool NO` turns the two-finger swipe off.
 
 `docs/ROADMAP.md` has the next steps.
 

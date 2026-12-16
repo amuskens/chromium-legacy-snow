@@ -16,6 +16,8 @@ done
   -Wno-objc-root-class -Wno-objc-method-access -c "$HERE/src/avcapture.m" -o "$OUT/avcapture.o"
 "$LLVM/clang" $CFLAGS -x objective-c -fobjc-runtime=macosx-10.6 -fno-objc-arc -fconstant-cfstrings \
   -Wno-objc-root-class -Wno-objc-method-access -c "$HERE/src/dragging.m" -o "$OUT/dragging.o"
+"$LLVM/clang" $CFLAGS -x objective-c -fobjc-runtime=macosx-10.6 -fno-objc-arc -fconstant-cfstrings \
+  -Wno-objc-root-class -Wno-objc-method-access -c "$HERE/src/gestures.m" -o "$OUT/gestures.o"
 "$LLVM/clang" -target x86_64-apple-macosx10.6 -c "$HERE/src/tlv_x86_64.s" -o "$OUT/tlv_x86_64.o"
 # lld writes its output through mmap; on an exFAT volume the file can read back as zeros.
 # Link in the system temp dir and copy the result.

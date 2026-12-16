@@ -16,6 +16,8 @@
 - Video frames in IOSurfaces (no extra upload): ANGLE exposes GL_EXT_texture_rg on OpenGL 2.1
 - Drag and drop: the browser UI's 10.7 drag sessions on 10.6's `dragImage:`, a crash fix for
   links dragged over the tab strip; drags in and out of pages, files from other apps, tab tear-off
+- Trackpad: 10.7 scroll phases (inertia, end of scroll), pinch to zoom, two-finger history swipe;
+  checked with synthetic events on 124 and 127
 
 ## Next
 1. **GPU on other cards.** Only the Radeon HD 6750M has been tried. On a two-GPU MacBook Pro
@@ -41,3 +43,6 @@
 5. **127: GPU process restarts.** In one session the GPU process was replaced twice in the first
    two minutes (no crash report, no log line); a second session with the same steps kept one
    GPU process. Find out what ends it.
+6. **Trackpad by hand.** Check the gestures on a real trackpad (the synthetic tests can't send
+   touches): the two-finger swipe's touch path and overlay arrow, the rubber band at page edges,
+   that Exposé/Spaces gestures still work, and a Magic Mouse if one is around.
