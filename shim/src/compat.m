@@ -253,18 +253,35 @@ static void snow_orderWindow(id_t w, SEL_t c, NSInteger place, NSInteger rel) {
 /* Emoji in the browser's own UI (tab titles, omnibox, bookmarks): gfx::GetFallbackFont asks
    for the family "Apple Color Emoji" (10.7+) for any text with emoji, through
    -[NSFontManager fontWithFamily:traits:weight:size:]. Where 10.6 has no such family, answer
-   with the Noto Emoji that libsnow registers (frameworks.c). Blink's emoji-presentation
-   lookup uses the same family name and gets the same font. */
+   with the emoji font libsnow registers (emoji.c): Noto Color Emoji, or Noto Emoji in a build
+   without it. Blink's emoji-presentation lookup uses the same family name and gets the same font. */
 static id_t (*orig_fontWithFamily)(id_t, SEL_t, id_t, NSUInteger, NSInteger, CGFloat);
 static id_t snow_fontWithFamily(id_t fm, SEL_t c, id_t family, NSUInteger traits, NSInteger weight, CGFloat size) {
   id_t f = orig_fontWithFamily(fm, c, family, traits, weight, size);
-  if (!f && family && MSG(BOOL, id_t, SEL_t, id_t)(family, SEL("isEqualToString:"), (id_t)@"Apple Color Emoji"))
-    f = orig_fontWithFamily(fm, c, (id_t)@"Noto Emoji", traits, weight, size);
+  if (!f && family && MSG(BOOL, id_t, SEL_t, id_t)(family, SEL("isEqualToString:"), (id_t)@"Apple Color Emoji")) {
+    f = orig_fontWithFamily(fm, c, (id_t)@"Noto Color Emoji", traits, weight, size);
+    if (!f) f = orig_fontWithFamily(fm, c, (id_t)@"Noto Emoji", traits, weight, size);
+  }
   return f;
+}
+/* On 10.6 Blink matches CSS families, and its emoji-presentation lookup of "Apple Color Emoji"
+   (U+2728, U+2764 U+FE0F, keycaps...), with NSFontManager (MatchNSFontFamily): it asks
+   fontWithFamily: only for a family availableMembersOfFontFamily: knows. Answer that one too. */
+static id_t (*orig_membersOfFamily)(id_t, SEL_t, id_t);
+static id_t snow_membersOfFamily(id_t fm, SEL_t c, id_t family) {
+  id_t a = orig_membersOfFamily(fm, c, family);
+  if ((!a || !MSG(NSUInteger, id_t, SEL_t)(a, SEL("count"))) && family &&
+      MSG(BOOL, id_t, SEL_t, id_t)(family, SEL("isEqualToString:"), (id_t)@"Apple Color Emoji")) {
+    a = orig_membersOfFamily(fm, c, (id_t)@"Noto Color Emoji");
+    if (!a || !MSG(NSUInteger, id_t, SEL_t)(a, SEL("count"))) a = orig_membersOfFamily(fm, c, (id_t)@"Noto Emoji");
+  }
+  return a;
 }
 static void font_fixes(void) {
   void *m = class_getInstanceMethod(objc_getClass("NSFontManager"), SEL("fontWithFamily:traits:weight:size:"));
   if (m) orig_fontWithFamily = method_setImplementation(m, (void *)snow_fontWithFamily);
+  m = class_getInstanceMethod(objc_getClass("NSFontManager"), SEL("availableMembersOfFontFamily:"));
+  if (m) orig_membersOfFamily = method_setImplementation(m, (void *)snow_membersOfFamily);
 }
 
 static void window_fixes(void) {
