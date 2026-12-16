@@ -39,8 +39,8 @@ EMOJI="$VENDOR/noto-emoji"
 FONTS=https://raw.githubusercontent.com/google/fonts/b979dba422e445492b0eb9951ac52ee0b4d648c3/ofl/notoemoji
 if [ ! -f "$EMOJI/NotoEmoji.ttf" ]; then
   mkdir -p "$EMOJI"
-  curl -L "$FONTS/NotoEmoji%5Bwght%5D.ttf" -o "$EMOJI/NotoEmoji.ttf.part"
-  curl -L "$FONTS/OFL.txt" -o "$EMOJI/OFL.txt"
+  curl -fL --proto '=https' --tlsv1.2 "$FONTS/NotoEmoji%5Bwght%5D.ttf" -o "$EMOJI/NotoEmoji.ttf.part"
+  curl -fL --proto '=https' --tlsv1.2 "$FONTS/OFL.txt" -o "$EMOJI/OFL.txt"
   echo "de6c18832938afc99caf132b39d6a30a19bac7f2e812e28db2535b4608d27551  $EMOJI/NotoEmoji.ttf.part" \
     | shasum -a 256 -c - >/dev/null || { echo "Noto Emoji download does not match its checksum" >&2; exit 1; }
   mv "$EMOJI/NotoEmoji.ttf.part" "$EMOJI/NotoEmoji.ttf"

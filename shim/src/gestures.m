@@ -228,11 +228,17 @@ static void arm_timer(void) {
  * the scroll events until the fingers lift (inertia starts, the touches end, or 300 ms without
  * one), with the amount = horizontal distance / 300 px, so about 90 px (the handler's 0.3)
  * goes back or forward; inertia that follows is swallowed, as on 10.7. */
+void _Block_release(const void *);
 struct snow_block { void *isa; int flags, reserved;
                     void (*invoke)(struct snow_block *, double, NSUInteger, BOOL, BOOL *); };
 static void ev_track_swipe(id ev, SEL c, NSUInteger opts, double min, double max, struct snow_block *h) {
   (void)c; (void)opts;
   if (!h || g_tracking) return;
+  /* Copy the handler, as AppKit does: the nested loop below runs Chromium's tasks too, and a
+     page can close its tab meanwhile (window.close()). The copy keeps what the handler
+     captured (the HistorySwiper) alive until the last call. */
+  h = _Block_copy(h);
+  if (!h) return;
   double dx = [ev scrollingDeltaX], dir = dx < 0 ? -1 : 1, amount = 0;
   BOOL stop = NO;
   gl("libsnow: gesture: track swipe dir %.0f (min %.3f max %.3f)\n", dir, min, max);
@@ -266,6 +272,7 @@ static void ev_track_swipe(id ev, SEL c, NSUInteger opts, double min, double max
   stop = NO;
   h->invoke(h, amount, nav ? PhaseEnded : 16 /* Cancelled */, YES, &stop);
   g_tracking = 0;
+  _Block_release(h);
   if (g_end_pending) { g_end_pending = 0; end_fingers("fingers lifted during swipe"); }
   else if (fs.active) { fs.gen++; arm_timer(); }
 }
