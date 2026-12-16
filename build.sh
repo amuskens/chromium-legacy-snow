@@ -16,12 +16,18 @@ LLVM="$1"; SL="$2"
 HERE="$(cd "$(dirname "$0")" && pwd)"
 B="$(python3 "$HERE/tools/builds.py" "${3:-124}" name)"      # release name = vendor folder
 URL="$(python3 "$HERE/tools/builds.py" "$B" url)"
+SHA="$(python3 "$HERE/tools/builds.py" "$B" sha256)"   # pinned: assets can be replaced
 VER="$(python3 "$HERE/tools/builds.py" "$B" out)"           # name of the output
 VENDOR="${VENDOR:-$HERE/vendor}"
 
 if [ ! -d "$VENDOR/$B/Chromium.app" ]; then
   mkdir -p "$VENDOR"
-  curl -L "$URL" -o "$VENDOR/$B.tar.xz"
+  curl -fL --proto '=https' --tlsv1.2 "$URL" -o "$VENDOR/$B.tar.xz"
+  GOT="$(python3 -c 'import hashlib,sys; print(hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest())' "$VENDOR/$B.tar.xz")"
+  if [ "$GOT" != "$SHA" ]; then
+    echo "$B.tar.xz: SHA-256 $GOT, expected $SHA (tools/builds.py): not using it" >&2
+    rm -f "$VENDOR/$B.tar.xz"; exit 1
+  fi
   # (xattr warnings on non-Apple file systems are harmless; the file list is checked below)
   tar -xJf "$VENDOR/$B.tar.xz" -C "$VENDOR" --exclude='._*' || true
   [ -f "$VENDOR/$B/Chromium.app/Contents/Info.plist" ] || { echo "unpacking $B failed" >&2; exit 1; }
