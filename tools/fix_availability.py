@@ -15,6 +15,12 @@ SITES
       the GPU could never be turned on. Both checks pass; the launcher (make_app.py) passes
       the same switches unless CHROMIUM_SNOW_GPU=1. Only the first 10.8 check in ChromeMain is
       touched: the second one guards SetUpMissingMethods(), which 10.6 still needs.
+  base::LaunchProcess  Chromium Legacy asks for POSIX_SPAWN_CLOEXEC_DEFAULT only from 10.8 on
+      (flags = @available(macOS 10.8) ? POSIX_SPAWN_CLOEXEC_DEFAULT : 0), so on 10.6 every
+      child process (renderers, GPU, utilities) inherited every descriptor of the browser,
+      including the profile's databases, past the sandbox. The check passes; libsnow's
+      posix_spawnattr_setflags emulates the flag on 10.6 (shim/src/libc.c). Only the first
+      10.8 check in the function is touched (the one that computes the flags).
 
 RETURNS: functions made to return a constant (xor %eax,%eax; ret)
   ui::RemoteLayerAPISupported -> false. With it true, the GPU process puts its layer tree in a
@@ -28,8 +34,10 @@ import struct, sys
 from macho import MachO, read_file
 from fix_gs_tsd import text_range
 
+LAUNCH_PROCESS = ('__ZN4base13LaunchProcessERKNSt4__Cr6vectorINS0_12basic_stringIcNS0_11char_traitsIcEENS0_9'
+                  'allocatorIcEEEENS5_IS7_EEEERKNS_13LaunchOptionsE')
 SITES = [('__ZNK28BrowserNonClientFrameViewMac26GetBoundsForTabStripRegionERKN3gfx4SizeE', 10),
-         ('_ChromeMain', 10), ('_ChromeMain', 8)]
+         ('_ChromeMain', 10), ('_ChromeMain', 8), (LAUNCH_PROCESS, 8)]
 MOV_EAX_1 = b'\xb8\x01\x00\x00\x00'
 RETURNS = [('__ZN2ui23RemoteLayerAPISupportedEv', 0)]
 RET_0 = b'\x31\xc0\xc3'
@@ -62,11 +70,12 @@ def fix(path, dry=False):
         i = d.find(pat, fo, fo + 0x400)
         if i < 0: continue
         call = i + len(pat)
+        label = 'base::LaunchProcess (POSIX_SPAWN_CLOEXEC_DEFAULT)' if name == LAUNCH_PROCESS else name
         if d[call] == 0xe8:
             if not dry: d[call:call+5] = MOV_EAX_1
-            done.append('10.%d in %s' % (minor, name))
+            done.append('10.%d in %s' % (minor, label))
         elif d[call:call+5] == MOV_EAX_1:
-            done.append('10.%d in %s (already)' % (minor, name))
+            done.append('10.%d in %s (already)' % (minor, label))
     for name, value in RETURNS:
         if name not in syms: continue
         fo = lo + (syms[name] - addr)

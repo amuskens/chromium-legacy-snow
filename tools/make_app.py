@@ -44,7 +44,10 @@ gap = json.load(open(gapj))
 snow_exports = set(MachO(libsnow).exports())
 redirect = {g['sym'] for g in gap if g['kind'] == 'HARD'}
 redirect |= {g['sym'] for g in gap if g['kind'] != 'HARD' and g['sym'] in snow_exports}
-redirect.update({'_posix_spawnattr_setflags', '_syscall', '_mach_error_string', '_fileport_makeport', '_fileport_makefd',
+redirect.update({'_posix_spawnattr_setflags', '_syscall',
+                 # POSIX_SPAWN_CLOEXEC_DEFAULT emulation: children get only the descriptors
+                 # Chromium names (libc.c), not every descriptor of the browser
+                 '_posix_spawn', '_posix_spawnp', '_mach_error_string', '_fileport_makeport', '_fileport_makefd',
                  # Mojo's out-of-line message data: private pages, not copy-on-write (machmsg.c)
                  '_mach_msg',
                  # 10.6 CoreAudio answers 'who?' for global-scope stream lists; libsnow fixes it
@@ -96,7 +99,8 @@ print('signatures removed from %d binaries' % nsig)
 
 # Every patch site is found by symbol + pattern; check they all were, and compare with what
 # builds.py recorded for this build.
-for want in ('GetBoundsForTabStripRegion', '10.10 in _ChromeMain', '10.8 in _ChromeMain', 'RemoteLayerAPISupported'):
+for want in ('GetBoundsForTabStripRegion', '10.10 in _ChromeMain', '10.8 in _ChromeMain', 'RemoteLayerAPISupported',
+             'base::LaunchProcess (POSIX_SPAWN_CLOEXEC_DEFAULT)'):
     if not any(want in x for x in found['avail']):
         problems.append('availability/return patch not found: ' + want)
 for want in ('3.2 Core profile', 'fragment uniform limit'):

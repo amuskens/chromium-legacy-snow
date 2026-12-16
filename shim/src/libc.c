@@ -117,7 +117,52 @@ EXPORT int posix_spawn_file_actions_addinherit_np(posix_spawn_file_actions_t *fa
   return posix_spawn_file_actions_addclose(fa, tmp);
 }
 
-/* posix_spawnattr_setflags: strip POSIX_SPAWN_CLOEXEC_DEFAULT (10.7+), which 10.6 rejects. */
+/* ---- POSIX_SPAWN_CLOEXEC_DEFAULT (10.7) ----
+ * base::LaunchProcess starts every child (renderers, GPU, utilities) with posix_spawn and
+ * POSIX_SPAWN_CLOEXEC_DEFAULT: the child gets only the descriptors named in the file actions.
+ * 10.6 rejects the flag, so it has to be stripped, and 10.6 also ignores O_CLOEXEC in open().
+ * Without more, every child inherited all of the browser's descriptors: the profile's
+ * databases (Cookies, Login Data, History, Web Data...), sockets, pipes. A sandboxed renderer
+ * could read and write them through the inherited descriptors, whatever its profile says.
+ *
+ * Emulation: whenever the flag is asked for (posix_spawnattr_setflags) and again right before
+ * the spawn (posix_spawn/posix_spawnp, for an attr that asked for it), every descriptor >= 3 of
+ * the parent is marked close-on-exec. The file actions still pass what Chromium hands the child:
+ * dup2 clears close-on-exec on its target, and posix_spawn_file_actions_addinherit_np below is a
+ * dup2 round trip. 0-2 are left alone (Chromium maps them explicitly). The marks stay in the
+ * parent: nothing there relies on a plain exec inheriting a descriptor (on 10.7+ none would). */
+#define SNOW_POSIX_SPAWN_CLOEXEC_DEFAULT 0x4000
+int proc_pidinfo(int, int, uint64_t, void *, int);
+int getdtablesize(void); pid_t getpid(void);
+struct snow_proc_fdinfo { int32_t fd; uint32_t type; };
+static void cloexec_all(void) {
+  struct snow_proc_fdinfo stackbuf[512], *fds = stackbuf;
+  int cap = (int)(sizeof stackbuf), got = proc_pidinfo(getpid(), 1 /* PROC_PIDLISTFDS */, 0, fds, cap);
+  if (got >= cap) {   /* more than 512 descriptors: ask for the size */
+    int need = proc_pidinfo(getpid(), 1, 0, NULL, 0);
+    fds = need > 0 ? malloc((size_t)need + 64 * sizeof *fds) : NULL;
+    got = fds ? proc_pidinfo(getpid(), 1, 0, fds, need + 64 * (int)sizeof *fds) : -1;
+  }
+  if (got > 0) {
+    for (int i = 0; i < got / (int)sizeof *fds; i++) {
+      int fd = fds[i].fd, fl;
+      if (fd > 2 && (fl = fcntl(fd, 1 /* F_GETFD */)) >= 0 && !(fl & 1)) fcntl(fd, 2 /* F_SETFD */, fl | 1);
+    }
+  } else {   /* proc_pidinfo failed: walk the table */
+    int max = getdtablesize();
+    if (max > 65536) max = 65536;
+    for (int fd = 3; fd < max; fd++) {
+      int fl = fcntl(fd, 1);
+      if (fl >= 0 && !(fl & 1)) fcntl(fd, 2, fl | 1);
+    }
+  }
+  if (fds != stackbuf) free(fds);
+}
+/* attrs (the opaque pointer inside posix_spawnattr_t) that asked for the flag */
+static void *cloexec_attrs[64];
+static unsigned cloexec_next;
+static pthread_mutex_t cloexec_lock = PTHREAD_MUTEX_INITIALIZER;
+
 typedef int (*setflags_fn)(posix_spawnattr_t *, short);
 EXPORT int posix_spawnattr_setflags(posix_spawnattr_t *attr, short flags) {
   static setflags_fn real;
@@ -125,7 +170,37 @@ EXPORT int posix_spawnattr_setflags(posix_spawnattr_t *attr, short flags) {
     void *h = dlopen("/usr/lib/libSystem.B.dylib", RTLD_LAZY | RTLD_NOLOAD);
     real = (setflags_fn)dlsym(h, "posix_spawnattr_setflags");
   }
-  return real(attr, (short)(flags & ~0x4000));
+  if ((flags & SNOW_POSIX_SPAWN_CLOEXEC_DEFAULT) && attr) {
+    pthread_mutex_lock(&cloexec_lock);
+    cloexec_attrs[cloexec_next++ % 64] = *attr;
+    pthread_mutex_unlock(&cloexec_lock);
+    cloexec_all();
+  }
+  return real(attr, (short)(flags & ~SNOW_POSIX_SPAWN_CLOEXEC_DEFAULT));
+}
+static void cloexec_before_spawn(const posix_spawnattr_t *attr) {
+  if (!attr || !*attr) return;
+  int hit = 0;
+  pthread_mutex_lock(&cloexec_lock);
+  for (int i = 0; i < 64 && !hit; i++) hit = cloexec_attrs[i] == *attr;
+  pthread_mutex_unlock(&cloexec_lock);
+  if (hit) cloexec_all();   /* descriptors opened since setflags */
+}
+typedef int (*spawn_fn)(pid_t *, const char *, const posix_spawn_file_actions_t *, const posix_spawnattr_t *,
+                        char *const[], char *const[]);
+EXPORT int posix_spawn(pid_t *pid, const char *path, const posix_spawn_file_actions_t *fa,
+                       const posix_spawnattr_t *attr, char *const argv[], char *const envp[]) {
+  static spawn_fn real;
+  if (!real) real = (spawn_fn)dlsym(dlopen("/usr/lib/libSystem.B.dylib", RTLD_LAZY | RTLD_NOLOAD), "posix_spawn");
+  cloexec_before_spawn(attr);
+  return real(pid, path, fa, attr, argv, envp);
+}
+EXPORT int posix_spawnp(pid_t *pid, const char *file, const posix_spawn_file_actions_t *fa,
+                        const posix_spawnattr_t *attr, char *const argv[], char *const envp[]) {
+  static spawn_fn real;
+  if (!real) real = (spawn_fn)dlsym(dlopen("/usr/lib/libSystem.B.dylib", RTLD_LAZY | RTLD_NOLOAD), "posix_spawnp");
+  cloexec_before_spawn(attr);
+  return real(pid, file, fa, attr, argv, envp);
 }
 
 /* libdispatch data objects arrived in 10.7. Only ANGLE's Metal path uses this. */
