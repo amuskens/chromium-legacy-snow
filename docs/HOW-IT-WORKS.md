@@ -160,6 +160,22 @@ MacBook Pro by starting a second instance with `--remote-debugging-port` and rea
    (Chromium Legacy does not use PartitionAlloc as malloc, so every allocation goes through
    10.6's szone), IPC and the media pipeline.
 
+   *Malloc, looked into (2026-12-16).* PartitionAlloc-Everywhere can't be switched on: both
+   builds have Chromium's allocator shim compiled to dispatch to the system zones
+   (`InitializeDefaultDispatchToMacAllocator`, `MallocZoneFunctionsToReplaceDefault`) and no
+   PartitionAlloc malloc zone at all. 10.6's default zone is magazine malloc (one magazine per
+   CPU through the commpage's `cpu_number`, each behind an `OSSpinLock`). A per-thread cache of
+   freed blocks (≤ 32 KB) in front of it, installed in libsnow by replacing the zone's
+   malloc/calloc/free/free_definite_size/batch_free before Chromium's shim copies them, was
+   tried (commit 0c8ef90, reverted). It made malloc itself about twice as fast (microbenchmark,
+   1–8 threads) and cut malloc/free in a video renderer's profile from 18% to 12% of busy
+   samples (`__spin_lock` leaf 1430 → 638), yet playback got worse: local 720p30 H.264, renderer
+   27.0 → 32.6 ms CPU per frame and 1174 → 1060 frames shown in 40 s (4 and 2 runs, interleaved
+   with the other build); YouTube 720p30 34 → 42 ms per frame. One run with the cache aborted in
+   the szone ("incorrect checksum for freed object", a GL driver `calloc` on the CVDisplayLink
+   thread); no run without it did. So it was not shipped. The cost the profile shows is not
+   simply lock time; what made whole-pipeline CPU go up was not found.
+
 ### Drag and drop
 
 Drags *out of web pages* (links, images, selected text) don't use the 10.7 API in Chromium

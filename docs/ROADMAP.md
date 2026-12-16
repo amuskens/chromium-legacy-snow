@@ -58,6 +58,13 @@
 6. **By hand**: answer a notification permission prompt and use a pop-up's settings button;
    pick a source in the screen-sharing picker; insert a character from the Character Viewer
    into a page; print to a real printer.
-7. **Trackpad by hand.** Check the gestures on a real trackpad (the synthetic tests can't send
+7. **Faster malloc.** Chromium Legacy can't use PartitionAlloc as malloc (not compiled in), and
+   a per-thread cache in front of 10.6's szone made malloc faster but video slower, with one
+   heap abort (HOW-IT-WORKS, GPU 8). Before trying again: find why renderer CPU per frame rose
+   (e.g. `sample` both builds at equal frame rates, check cache-line and page locality, thread
+   exits), and reproduce or rule out the szone checksum abort with `MallocCheckHeap*`-style
+   checks; a replacement zone with its own regions (fast ownership checks in `free`) is the other
+   design.
+8. **Trackpad by hand.** Check the gestures on a real trackpad (the synthetic tests can't send
    touches): the two-finger swipe's touch path and overlay arrow, the rubber band at page edges,
    that Exposé/Spaces gestures still work, and a Magic Mouse if one is around.
