@@ -21,7 +21,7 @@ guards. The 10.7 ones it can't guard (Lion was its floor) are implemented in `sh
 |------|------|
 | `tlv.c`, `tlv_x86_64.s` | Thread-local variables. 10.6's dyld leaves every TLV descriptor bound to `_tlv_bootstrap`; libsnow's version sets up the image (pthread key, template from `__thread_data`/`__thread_bss`), rewrites its descriptors to a fast thunk, and implements `_tlv_atexit`. The thunks preserve all registers, as the compiler expects. |
 | `objc_arc.c` | `objc_retain`/`release`/`autorelease`/pool push-pop etc. Zeroing weak references use an associated "sentinel" object that clears the `__weak` slots when the target is deallocated. |
-| `libc.c` | `strnlen`, `wcsdup`, `arc4random_buf`, `getentropy`, `aligned_alloc`, `getsectiondata`, `abort_report_np`, sandbox stubs, `posix_spawn` helpers, `syscall()` (emulates `__pthread_chdir`/`__pthread_fchdir`), SIGSYS → ignored, `mach_error_string` that never returns NULL. |
+| `libc.c` | `strnlen`, `wcsdup`, `arc4random_buf` and `getentropy` (from `/dev/urandom`, never a weaker fallback), `aligned_alloc`, `getsectiondata`, `abort_report_np`, sandbox stubs, `posix_spawn` helpers including a `POSIX_SPAWN_CLOEXEC_DEFAULT` emulation (see `docs/SECURITY.md`), `syscall()` (emulates `__pthread_chdir`/`__pthread_fchdir`), SIGSYS → ignored, `mach_error_string` that never returns NULL. |
 | `fileport.c` | Fileports across processes. `fileport_makeport` keeps a dup of the fd under a new Mach receive right in a port set served by a thread. `fileport_makefd` in another process sends a request to that port, gets the owner's pid and a one-time token, connects to the owner's `/tmp/libsnow-fp-<uid>-<pid>` socket and receives the fd with SCM_RIGHTS. The owner keeps the fd open until the receiver acknowledges, so 10.6's unix-socket garbage collector can't discard an in-flight socket (the audio sync socket). The server is started (socket bound) before a sandbox is applied, since a sandboxed process can't create the socket file. Socket files are cleaned up: the owner unlinks its own at exit, every process removes those of dead pids when it starts its server, and the browser also removes its children's at exit (most children end with `_exit` or a signal). |
 | `machmsg.c` | `mach_msg` for Chromium's own calls: a send whose out-of-line data would be shared copy-on-write (Mojo's large messages) gets the data in fresh pages of its own, handed over with `deallocate = true`. See *Mojo out-of-line messages* below. |
 | `avcapture.m` | The AVFoundation capture classes Chromium uses, on QTKit: devices, formats, session, input, video data output. Frames arrive as stand-in sample buffers that libsnow's CoreMedia functions read. |
@@ -50,7 +50,10 @@ It builds with clang + ld64.lld against `.tbd` stubs generated from the 10.6 bin
 
 `tools/fix_availability.py` turns the `@available(macOS 10.10)` check in
 `BrowserNonClientFrameViewMac::GetBoundsForTabStripRegion` into "true" (the call becomes
-`mov $1,%eax`), so the tab strip leaves room for the traffic lights.
+`mov $1,%eax`), so the tab strip leaves room for the traffic lights. The same is done to the
+`@available(macOS 10.8)` check with which Chromium Legacy's `base::LaunchProcess` decides whether
+to ask for `POSIX_SPAWN_CLOEXEC_DEFAULT`; libsnow emulates the flag, so a child process no longer
+inherits every descriptor of the browser.
 
 `tools/find_offsets.py` finds the two C++ layout values `titlebar.c` needs (see 2.) and
 `make_app.py` writes them to the app's Info.plist (`SnowWindowHostOffset`, `SnowDraggableSlot`).
@@ -303,3 +306,7 @@ crashes one at a time:
     Checked on the MacBook Pro (127, 1080p YouTube with `--gpu-watchdog-timeout-seconds=1`):
     - before: the GPU process was replaced in 4 of 7 runs, with 1 or 2 replacements each;
     - after: 0 of 8 runs, one GPU process each time.
+16. Security review (`docs/SECURITY.md`): a probe library loaded into every process found that
+    sandboxed renderers had inherited 76-108 of the browser's descriptors, the profile's
+    `Login Data`, `History` and `Web Data` databases among them → `POSIX_SPAWN_CLOEXEC_DEFAULT`
+    (Chromium Legacy only asks for it from 10.8) emulated; 18-19 descriptors afterwards.

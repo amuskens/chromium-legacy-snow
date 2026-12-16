@@ -8,6 +8,11 @@ multi-process with Chromium's sandbox, pages are drawn and composited on the gra
 (WebGL included), the tab strip sits in the title bar with the traffic lights as on current
 macOS, and the FaceTime camera and the microphone work in web pages.
 
+**Security:** this is Chromium from May 2024 on an operating system last patched in 2013. Neither
+gets security fixes any more, and every Chromium bug fixed since then (some exploited in the
+wild) is still in it. Don't use it for banking or anything sensitive. `docs/SECURITY.md` says
+what the project changes and what is weaker than on a supported Mac.
+
 ## How
 
 No source build. The project takes the [Chromium Legacy](https://github.com/blueboxd/chromium-legacy)
@@ -25,9 +30,10 @@ release for 10.7 Lion and makes its binaries load on 10.6:
    requirements 10.6 can't meet.
 3. **`tools/fix_gs_tsd.py`** fixes Chromium's inlined thread-specific-data reads
    (`%gs:0x0` on 10.7+ is `%gs:0x60` on 10.6).
-4. **`tools/fix_availability.py`** changes four checks in the framework: the tab strip leaves
+4. **`tools/fix_availability.py`** changes five checks in the framework: the tab strip leaves
    room for the traffic lights, Chromium Legacy no longer forces software rendering on old
-   systems, and frames reach the window as IOSurfaces (see GPU below).
+   systems, child processes get only the file descriptors meant for them, and frames reach the
+   window as IOSurfaces (see GPU below).
 5. **`tools/fix_angle_cgl.py`** lets ANGLE's OpenGL backend start on 10.6's OpenGL 2.1 and
    fixes a limit it computes wrongly there.
 6. **`tools/fix_dragdrop.py`** fixes a crash in Chromium Legacy's drag code (a link dragged over the
@@ -73,8 +79,9 @@ Every substitution is logged (`libsnow: sandbox: ...`). The audio service is san
 On 10.6 CoreAudio loads audio drivers' HAL plug-ins into that process, and some check in with
 LaunchServices there (Digidesign's driver aborts the process if it can't), so its profile
 also lets it reach securityd and coreservicesd; window server access stays denied. If another
-driver needs more, `SNOW_SANDBOX_AUDIO=0` runs the audio service unsandboxed. Still
-experimental: don't rely on it for banking or anything sensitive.
+driver needs more, `SNOW_SANDBOX_AUDIO=0` runs the audio service unsandboxed. Child processes
+get only the descriptors Chromium hands them (10.6 has no `POSIX_SPAWN_CLOEXEC_DEFAULT`; libsnow
+emulates it). Still experimental: don't rely on it for banking or anything sensitive.
 
 **Saved passwords.** Passwords and cookies are encrypted with a key Chromium keeps in your
 login keychain as "Chromium Safe Storage". Because the app is unsigned, 10.6 may ask once
@@ -89,8 +96,9 @@ Any machine with Python 3 and an LLVM release (clang + ld64.lld). No macOS SDK.
 ```
 
 `sl-libs` holds copies of the 10.6.8 binaries in `tools/sl-libs.txt` (Apple's, so they are not
-in this repo). The script downloads the Chromium Legacy release, builds `libsnow`, patches the
-app, checks every import resolves on 10.6, and writes `out/Chromium-Snow-<version>.tar.gz`.
+in this repo). The script downloads the Chromium Legacy release (refused unless its SHA-256 is the
+one in `tools/builds.py`), builds `libsnow`, patches the app, checks every import resolves on
+10.6, and writes `out/Chromium-Snow-<version>.tar.gz` and its `.sha256`.
 `VENDOR=<dir>` keeps the downloaded releases elsewhere than `./vendor`.
 
 The third argument picks the Chromium Legacy build (`tools/builds.py`):
