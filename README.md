@@ -56,10 +56,22 @@ release for 10.7 Lion and makes its binaries load on 10.6:
 
 See `docs/HOW-IT-WORKS.md` for detail and `docs/gap-report.txt` for the measured gap.
 
+## Download and install
+
+From the [releases](https://github.com/amuskens/chromium-legacy-snow/releases): 124 is the
+recommended build, 127 is experimental. Open `Chromium-Snow-<version>.dmg` (for example
+`Chromium-Snow-124.0.6367.207.1-snow2.dmg`), drag Chromium.app to the Applications folder and open
+it. The image also holds a short `Read Me.txt` and `Credits and Licences.txt`. Each file has a
+`.sha256` next to it: `shasum -a 256 -c Chromium-Snow-<version>.dmg.sha256` checks the download.
+The same app is in `Chromium-Snow-<version>.tar.gz`, for unpacking with `tar`.
+
+Versions are `<Chromium Legacy version>-snow<N>` (`docs/RELEASING.md`); the Finder's Get Info,
+chrome://version (`--snow-version=` in the command line) and the log show which one you have.
+Releases up to snow1 were `.tar.gz` only, named without the `-snow<N>`.
+
 ## Running
 
-Unpack `Chromium-Snow-124.0.6367.207.1.tar.gz` (or `Chromium-Snow-127.0.6494.0.tar.gz`) and
-open `Chromium.app`. The launcher starts
+The launcher starts
 Chromium with the switches 10.6 needs and logs to `~/Library/Logs/ChromiumSnow.log`.
 
 | Setting | Effect |
@@ -119,7 +131,10 @@ Any machine with Python 3 and an LLVM release (clang + ld64.lld). No macOS SDK.
 `sl-libs` holds copies of the 10.6.8 binaries in `tools/sl-libs.txt` (Apple's, so they are not
 in this repo). The script downloads the Chromium Legacy release (refused unless its SHA-256 is the
 one in `tools/builds.py`), builds `libsnow`, patches the app, checks every import resolves on
-10.6, and writes `out/Chromium-Snow-<version>.tar.gz` and its `.sha256`.
+10.6 (and that none of Apple's libraries ended up in the app), and writes
+`out/Chromium-Snow-<version>.tar.gz` and, on a Mac, `out/Chromium-Snow-<version>.dmg` (made with
+`hdiutil` by `tools/make_dmg.py`), each with a `.sha256`. `<version>` comes from
+`tools/builds.py` and the `VERSION` file. `docs/RELEASING.md` is the release checklist.
 `VENDOR=<dir>` keeps the downloaded releases elsewhere than `./vendor`.
 
 The third argument picks the Chromium Legacy build (`tools/builds.py`):
@@ -167,3 +182,9 @@ missing and warns when one differs from what was recorded for that build.
 BSD 3-Clause (see `LICENSE`), like Chromium. Chromium Legacy and Chromium are their
 authors' work under their own licenses; this repository contains none of their code or
 binaries, and none of Apple's.
+
+The built app contains Chromium (BSD 3-Clause, third-party notices at chrome://credits),
+Chromium Legacy's binaries (by blueboxd, published under Chromium's licence), this project's
+code, and an emoji font made from Noto Color Emoji and Noto Emoji (SIL Open Font License 1.1).
+`CREDITS.txt` has the credits and licence texts; it ships in the app
+(`Contents/Resources/CREDITS.txt`) and next to it in the download.

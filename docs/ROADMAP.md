@@ -29,6 +29,9 @@
   a WebRTC call, print preview, Save as PDF and the system print dialog
 - Trackpad: 10.7 scroll phases (inertia, end of scroll), pinch to zoom, two-finger history swipe;
   checked with synthetic events on 124 and 127
+- Release packaging: a disk image for 10.6 (HFS+, UDZO) next to the `.tar.gz`, credits and
+  licences in the app and the download (`CREDITS.txt`), versions `<build>-snow<N>` from the
+  `VERSION` file, a release checklist (`docs/RELEASING.md`)
 
 ## Next
 1. **GPU on other cards.** Only the Radeon HD 6750M has been tried. On a two-GPU MacBook Pro

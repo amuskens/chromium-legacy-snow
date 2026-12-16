@@ -143,10 +143,12 @@ lets add its "Chromium Safe Storage" keychain item. The keychain then recognises
 path and executable, so it may ask once after an update ("Always Allow").
 
 **Build inputs.** `build.sh` downloads the Chromium Legacy release over HTTPS and refuses it
-unless its SHA-256 matches `tools/builds.py`. `package.py` writes a `.sha256` next to the
-release archive; with `SOURCE_DATE_EPOCH` set, packaging the same app twice gives the same
-archive.
-The 10.6 libraries in `sl-libs` are only linked against, never shipped.
+unless its SHA-256 matches `tools/builds.py`, and the emoji fonts and their licences likewise.
+`package.py` and `make_dmg.py` write a `.sha256` next to the archive and the disk image; with
+`SOURCE_DATE_EPOCH` set, packaging the same app twice gives the same archive (the disk image's
+contents are the same too, but hdiutil writes its own dates and UUIDs into it). The 10.6
+libraries in `sl-libs` are only linked against, never shipped: `verify_app.py` fails the build
+if the app contains a copy of one.
 
 **Logging.** The launcher logs to `~/Library/Logs/ChromiumSnow.log`, readable by you only.
 
