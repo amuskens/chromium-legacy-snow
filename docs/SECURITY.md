@@ -38,15 +38,20 @@ the window server, pasteboard or securityd. The GPU process is sandboxed once GP
 is done (on the throttled test machine that took longer than 12 s after launch). Where 10.6
 differs from current macOS:
 
-- A filter 10.6 doesn't know becomes one that matches nothing; an operation it doesn't know
-  becomes `file-read-metadata`, which every profile already allows everywhere (`common.sb`:
-  `(allow file-read-metadata (subpath "/"))`). An allow rule 10.6 rejects is dropped. These only
-  make a profile stricter.
-- 10.6 can't filter POSIX shared memory by name or sockets by domain, so those filters are
-  removed and the rule stays: the network service may open any POSIX shared memory segment of
-  the user (Chromium allows two by name), the audio service any segment (Chromium: `AudioIO*`),
-  the network service any system socket. This is how Apple's own 10.6 profiles are written.
-  Chromium itself passes shared memory as Mach ports, not by name.
+- A filter 10.6 doesn't know becomes one that matches nothing. An operation it doesn't know
+  is taken out of the allow rules that name it (a rule left with no operation goes), so
+  nothing is allowed in its place; an allow rule 10.6 rejects is dropped. These only make a
+  profile stricter. The operations concerned are `iokit-open`, `iokit-set-properties`,
+  `device-microphone` and `file-issue-extension`: 10.6's sandbox doesn't mediate IOKit at
+  all, so any sandboxed process can open any IOKit user client the user may open.
+- 10.6 can't filter POSIX shared memory by name (it is one operation without a name filter).
+  Rules that name segments are dropped, so renderers and the network and storage services
+  can't open any POSIX shared memory (measured: `shm_open` is refused there). The audio
+  service keeps an unfiltered rule, for CoreAudio's `AudioIO` segments, so it may open any
+  segment of the user; the GPU profile allows all shared memory itself, as upstream. Chromium
+  passes its own shared memory as Mach ports, not by name.
+- 10.6 can't filter sockets by domain: the network service may create any system socket
+  (Chromium: routing and kernel-control sockets).
 - Every profile may connect to libsnow's fileport sockets (`/private/tmp/libsnow-fp-*`).
 - The audio service may also look up `com.apple.SecurityServer` and
   `com.apple.CoreServices.coreservicesd`, for audio drivers' HAL plug-ins that check in with
@@ -82,8 +87,11 @@ passed over a Unix socket `/tmp/libsnow-fp-<uid>-<pid>` after a Mach request ret
 64-bit random token. Both ends check that the peer belongs to the same user (another local user
 could otherwise squat the predictable path and hand Chromium descriptors), both ends have time
 limits, and the server destroys any message on a fileport that isn't a bare request, so rights
-or memory a compromised renderer sends there don't pile up. A compromised renderer can still make
-the browser wait up to 5 s per descriptor it pretends to send, by not answering.
+or memory a compromised renderer sends there don't pile up. The browser asks a fileport's owner
+from the thread that received it (the IO thread), so a compromised child that sends a port and
+never answers stalls that thread: for at most 500 ms, and 50 ms for ten seconds after any such
+timeout (measured: 500, then 54-60 ms per fake descriptor; it was 5 s, plus 5 s more on the
+socket). The real owner answers at once from a dedicated thread.
 
 **Mach messages** (`shim/src/machmsg.c`). Chromium's own sends of large out-of-line data go
 through libsnow, which copies the data into fresh pages before the send. It only reads the
@@ -108,6 +116,20 @@ downloading a new build.
 messaging and no remote code: a content script on YouTube pages that answers "no" to VP9/AV1
 and > 30 fps format queries.
 
+**Emoji font.** libsnow registers the bundled Noto Emoji (`Resources/snow-emoji`, from a
+pinned google/fonts commit, SHA-256 checked by `build.sh`) for each process except the GPU
+process, before any sandbox. It is a file of the app bundle, parsed by 10.6's font code like
+the system fonts are.
+
+**Trackpad swipes** (`gestures.m`). The 10.7 swipe tracker is emulated with a short nested
+event loop that only takes scroll and gesture events. Chromium's tasks run during it, so the
+handler block is copied for the duration (as AppKit does), keeping what it captured alive if
+the page closes its tab meanwhile.
+
+**Component updates.** The component updater works here: on a fresh profile CRLSet,
+PKI Metadata (Certificate Transparency log list), Safety Tips, Subresource Filter rules and
+others are fetched from Google's update service within minutes (CRLSet 10995 on 2026-12-16).
+
 **Signing.** Chromium Legacy releases are ad-hoc signed (no publisher identity), and our patches
 break those signatures anyway, so `strip_signature.py` removes them; an unsigned app is what 10.6
 lets add its "Chromium Safe Storage" keychain item. The keychain then recognises Chromium by its
@@ -124,16 +146,18 @@ The 10.6 libraries in `sl-libs` are only linked against, never shipped.
 ## Weaker than Chromium on a supported Mac
 
 - **Unpatched Chromium and 10.6** (see the top).
-- **No HSTS preload list in effect.** chrome://net-internals shows no preloaded entries
-  (`.app`, `github.com`, `paypal.com`...) in 124 or 127, most likely because Chromium stops using its
-  built-in security data once a build is old; we don't touch that code. Sites that send HSTS
-  themselves are still remembered. Turn on Settings > Privacy and security > Security >
-  *Always use secure connections*.
-- **Certificate Transparency**: assume it is not enforced. Chromium enforces CT only while its
-  log list is recent, and badssl.com's no-SCT test certificate has expired, so it couldn't be
-  checked here.
-- **No online revocation checks**: revoked.badssl.com loads (as in upstream Chromium without a
-  current CRLSet).
+- **An old HSTS preload list.** Chromium ignores its built-in list once the build is 70 days
+  old (`IsBuildTimely`). `fix_hsts.py` removes that check from the HSTS lookup only, so the
+  May 2024 list is used: on a fresh profile `http://github.com/` gets an internal 307 to https
+  before any request, and net-internals shows `github.com`, `paypal.com` and the `.app` TLD as
+  preloaded. Sites preloaded since then aren't on it. Static key pins stay off (their own
+  check is untouched; unbranded Chromium doesn't enable them anyway). Still turn on
+  Settings > Privacy and security > Security > *Always use secure connections*.
+- **Certificate Transparency** is not enforced: unbranded Chromium doesn't enforce it, although
+  the log list arrives through the component updater.
+- **Revocation**: Chromium's CRLSet is fetched and used as upstream, with no online
+  OCSP/CRL checks (as upstream). revoked.badssl.com still loads with the current CRLSet
+  (CRLSets only cover a selection of revocations).
 - **GPU mode** (the default) gives web pages WebGL on 10.6's OpenGL 2.1 drivers, with Chromium's
   GPU blocklist turned off (`--ignore-gpu-blocklist`): it knows nothing this old. The drivers are
   2011 code reachable from any page; the GPU process is sandboxed. It stays the default because
@@ -142,8 +166,10 @@ The 10.6 libraries in `sl-libs` are only linked against, never shipped.
 - **Web fonts** are parsed by 10.6's font code (after Chromium's OpenType sanitizer, in the
   sandboxed renderer).
 - **Sandbox details** listed above (shared memory and socket filters, audio lookups).
-- **Weak references** (`objc_arc.c`) are cleared at the end of an object's `dealloc`, not the
-  start, so another thread could still load one while it is being deallocated.
+- **Weak references** (`objc_arc.c`) are cleared when `dealloc` starts, as in the real runtime,
+  for the first 256 classes that get weak references; for later classes, and CF-bridged ones,
+  at the end of `dealloc`. Between an object's last `release` and the start of its `dealloc`
+  another thread can still load it.
 
 ## Reporting
 

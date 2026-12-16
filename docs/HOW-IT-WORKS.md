@@ -20,7 +20,7 @@ guards. The 10.7 ones it can't guard (Lion was its floor) are implemented in `sh
 | File | What |
 |------|------|
 | `tlv.c`, `tlv_x86_64.s` | Thread-local variables. 10.6's dyld leaves every TLV descriptor bound to `_tlv_bootstrap`; libsnow's version sets up the image (pthread key, template from `__thread_data`/`__thread_bss`), rewrites its descriptors to a fast thunk, and implements `_tlv_atexit`. The thunks preserve all registers, as the compiler expects. |
-| `objc_arc.c` | `objc_retain`/`release`/`autorelease`/pool push-pop etc. Zeroing weak references use an associated "sentinel" object that clears the `__weak` slots when the target is deallocated. |
+| `objc_arc.c` | `objc_retain`/`release`/`autorelease`/pool push-pop etc. Zeroing weak references use an associated "sentinel" object listing the `__weak` slots; the target's class gets its `-dealloc` wrapped (256 static wrappers) so the slots are cleared when deallocation starts, as in the real runtime; past that, the sentinel clears them at the end. |
 | `libc.c` | `strnlen`, `wcsdup`, `arc4random_buf` and `getentropy` (from `/dev/urandom`, never a weaker fallback), `aligned_alloc`, `getsectiondata`, `abort_report_np`, sandbox stubs, `posix_spawn` helpers including a `POSIX_SPAWN_CLOEXEC_DEFAULT` emulation (see `docs/SECURITY.md`), `syscall()` (emulates `__pthread_chdir`/`__pthread_fchdir`), SIGSYS → ignored, `mach_error_string` that never returns NULL. |
 | `fileport.c` | Fileports across processes. `fileport_makeport` keeps a dup of the fd under a new Mach receive right in a port set served by a thread. `fileport_makefd` in another process sends a request to that port, gets the owner's pid and a one-time token, connects to the owner's `/tmp/libsnow-fp-<uid>-<pid>` socket and receives the fd with SCM_RIGHTS. The owner keeps the fd open until the receiver acknowledges, so 10.6's unix-socket garbage collector can't discard an in-flight socket (the audio sync socket). The server is started (socket bound) before a sandbox is applied, since a sandboxed process can't create the socket file. Socket files are cleaned up: the owner unlinks its own at exit, every process removes those of dead pids when it starts its server, and the browser also removes its children's at exit (most children end with `_exit` or a signal). |
 | `machmsg.c` | `mach_msg` for Chromium's own calls: a send whose out-of-line data would be shared copy-on-write (Mojo's large messages) gets the data in fresh pages of its own, handed over with `deallocate = true`. See *Mojo out-of-line messages* below. |
@@ -64,6 +64,12 @@ inherits every descriptor of the browser.
 which stores the titles unconditionally. Any drag carrying a URL over the tab strip or toolbar
 (`BrowserRootView::OnDragEntered`) crashed the browser. `xor %edx,%edx` becomes
 `push %rsp; pop %rdx`, so the titles land in a stack slot of GetURLs that it zeroes before use.
+
+`tools/fix_hsts.py` turns the HSTS preload list back on. `TransportSecurityState::GetStaticSTSState`
+starts with an inlined `IsBuildTimely()` (build older than 70 days: return false), so a 2024
+build never consulted the list. The `jg` after `cmp $0x45,%edx` becomes a NOP of the same length
+(2 bytes in 124, 6 in 127), its target checked to be the function's `return false`. Static pins
+(`GetStaticPKPState`) and CT keep their checks.
 
 `tools/fix_features.py` changes the default state of `base::Feature`s that can't work on 10.6.
 A feature is `{ const char* name; FeatureState default_state; }` in `__DATA`; it is found by its

@@ -42,12 +42,14 @@ release for 10.7 Lion and makes its binaries load on 10.6:
    fixes a limit it computes wrongly there.
 6. **`tools/fix_dragdrop.py`** fixes a crash in Chromium Legacy's drag code (a link dragged over the
    tab strip or toolbar).
-7. **`tools/fix_features.py`** turns off one Chromium feature by default: `SystemNotifications`
+7. **`tools/fix_hsts.py`** turns Chromium's HSTS preload list back on (Chromium ignores it once a
+   build is 70 days old): `http://` to a preloaded site such as github.com goes to `https://`.
+8. **`tools/fix_features.py`** turns off one Chromium feature by default: `SystemNotifications`
    (10.6 has no notification center, so notifications were reported shown and never appeared;
    Chromium's own pop-ups are used instead).
-8. **`tools/strip_signature.py`** removes the (now broken) code signature from every patched
+9. **`tools/strip_signature.py`** removes the (now broken) code signature from every patched
    binary, so the keychain accepts Chromium as an unsigned app and saved passwords work.
-9. **`tools/make_app.py`** assembles the app, adds the emoji font (made static by
+10. **`tools/make_app.py`** assembles the app, adds the emoji font (made static by
    `tools/static_font.py`), sets `LSMinimumSystemVersion` to 10.6 and adds a
    launcher with the flags 10.6 needs.
 
@@ -84,8 +86,9 @@ GPU process is sandboxed. If you'd rather not take that risk, use software mode.
 
 **Sandbox on 10.6.** Renderers, GPU, network and utility processes run under Chromium's own
 profiles, compiled by 10.6's `libsandbox`. Where 10.6 lacks a filter or operation, libsnow
-substitutes one that matches nothing (stricter); where 10.6 can't filter POSIX shared memory
-by name or sockets by domain, the rule is allowed unfiltered, as Apple's 10.6 profiles do.
+leaves out what it would allow (stricter); where 10.6 can't filter POSIX shared memory by name,
+the rule is dropped (only the audio service keeps it, unfiltered), and the network service's
+socket-domain filter goes (any system socket).
 Every substitution is logged (`libsnow: sandbox: ...`). The audio service is sandboxed too.
 On 10.6 CoreAudio loads audio drivers' HAL plug-ins into that process, and some check in with
 LaunchServices there (Digidesign's driver aborts the process if it can't), so its profile
@@ -94,9 +97,9 @@ driver needs more, `SNOW_SANDBOX_AUDIO=0` runs the audio service unsandboxed. Ch
 get only the descriptors Chromium hands them (10.6 has no `POSIX_SPAWN_CLOEXEC_DEFAULT`; libsnow
 emulates it). Still experimental: don't rely on it for banking or anything sensitive.
 
-**Turn on HTTPS-only.** These builds don't apply Chromium's built-in list of sites that must
-always use HTTPS (HSTS preload), so a network attacker could keep a first visit on plain HTTP.
-Turn on Settings > Privacy and security > Security > *Always use secure connections*. See
+**Turn on HTTPS-only.** Chromium's built-in list of sites that must always use HTTPS (HSTS
+preload) is applied, but it is from May 2024, and other sites' first visit can still be kept
+on plain HTTP by a network attacker. Turn on Settings > Privacy and security > Security > *Always use secure connections*. See
 `docs/SECURITY.md`.
 
 **Saved passwords.** Passwords and cookies are encrypted with a key Chromium keeps in your
