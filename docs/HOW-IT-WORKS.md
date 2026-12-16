@@ -23,6 +23,7 @@ guards. The 10.7 ones it can't guard (Lion was its floor) are implemented in `sh
 | `objc_arc.c` | `objc_retain`/`release`/`autorelease`/pool push-pop etc. Zeroing weak references use an associated "sentinel" object that clears the `__weak` slots when the target is deallocated. |
 | `libc.c` | `strnlen`, `wcsdup`, `arc4random_buf`, `getentropy`, `aligned_alloc`, `getsectiondata`, `abort_report_np`, sandbox stubs, `posix_spawn` helpers, `syscall()` (emulates `__pthread_chdir`/`__pthread_fchdir`), SIGSYS → ignored, `mach_error_string` that never returns NULL. |
 | `fileport.c` | Fileports across processes. `fileport_makeport` keeps a dup of the fd under a new Mach receive right in a port set served by a thread. `fileport_makefd` in another process sends a request to that port, gets the owner's pid and a one-time token, connects to the owner's `/tmp/libsnow-fp-<uid>-<pid>` socket and receives the fd with SCM_RIGHTS. The owner keeps the fd open until the receiver acknowledges, so 10.6's unix-socket garbage collector can't discard an in-flight socket (the audio sync socket). The server is started (socket bound) before a sandbox is applied, since a sandboxed process can't create the socket file. Socket files are cleaned up: the owner unlinks its own at exit, every process removes those of dead pids when it starts its server, and the browser also removes its children's at exit (most children end with `_exit` or a signal). |
+| `machmsg.c` | `mach_msg` for Chromium's own calls: a send whose out-of-line data would be shared copy-on-write (Mojo's large messages) gets the data in fresh pages of its own, handed over with `deallocate = true`. See *Mojo out-of-line messages* below. |
 | `avcapture.m` | The AVFoundation capture classes Chromium uses, on QTKit: devices, formats, session, input, video data output. Frames arrive as stand-in sample buffers that libsnow's CoreMedia functions read. |
 | `coreaudio.c` | 10.6 answers `'who?'` for a device's stream list in the global scope; the wrapper combines the input- and output-scope answers. |
 | `titlebar.c` | The 10.10 full-size content view on 10.6's `NSThemeFrame` for Chromium's `BrowserWindowFrame`: content rect = frame, no title string, traffic lights centred in the tab strip and kept above the layer-backed content (the frame view becomes layer-backed), `-[NSWindow performWindowDragWithEvent:]`, and dragging from the tab strip by asking Chromium's window host `GetIsDraggableBackgroundAt` (host and vtable slot read from Info.plist, see 3.). Also adds `_resizeDirectionForMouseLocation:` (10.7), which Chromium's frame view calls on every click. |
@@ -200,6 +201,50 @@ off into a new window (same in 124 and 127).
 which views register as destinations, and once a second during a views drag the app's visible
 windows (level, ignoresMouseEvents, child or not, registered types).
 
+### Mojo out-of-line messages
+
+Under load (1080p YouTube on the throttled MacBook Pro, other browsers running) the GPU process
+was sometimes replaced every 10–20 seconds. There was no crash report and nothing in the log.
+chrome://gpu said "The GPU process exited normally", and `GPU.GPUProcessExitCode` was 0. The
+renderers logged `Failed to send GpuControl.CreateCommandBuffer`, and video stalled. This
+happened in 124 and 127.
+
+How it was traced: a `DYLD_INSERT_LIBRARIES` diagnostic library interposed `exit`/`_exit`/`abort`
+and printed backtraces. A second step wrapped the call to `Channel::TryDispatchMessage` in
+`ChannelMac::OnMachMessageReceived`. `--gpu-watchdog-timeout-seconds=1` makes the bug show up
+in most runs. The chain it found:
+
+1. The GPU process's IO thread receives a Mojo message from the browser (`'MOJ+'`, one
+   out-of-line descriptor, 5920 or 6896 bytes).
+2. Its channel header doesn't parse. The bytes are Mojo struct data from some other message,
+   not an ipcz header. `TryDispatchMessage` returns an error.
+3. `ChannelMac` calls `OnError(kReceivedMalformedData)`, which logs nothing in release builds.
+   The ipcz transport to the browser fails, and so does the browser IPC channel.
+4. `content::SuicideOnChannelErrorFilter` calls `TerminateCurrentProcessImmediately(0)`.
+5. The browser sees a normal exit, so it logs nothing, and it starts a new GPU process.
+
+The GPU watchdog was not involved. It only makes the GPU process slower to read its messages.
+
+Why the data was wrong: `ChannelMac::SendMessageLocked` sends a message bigger than its 4 KB
+send buffer as out-of-line memory, pointing at the message's own heap buffer, with
+`MACH_MSG_VIRTUAL_COPY` and `deallocate = false`. It frees the message as soon as `mach_msg`
+returns, and the allocator reuses that block for the next message.
+
+10.6's kernel copies data under 4 KB at send time. Larger data it shares copy-on-write, and the
+receiver here was reading the sender's later writes. The data the GPU process got was what the
+browser put in that heap block after the send. The kernel mechanism (a missed write-protect or
+TLB shootdown?) was not pinned down.
+
+`machmsg.c` removes the sharing. For a plain send of a complex message, each out-of-line
+descriptor of 4 KB or more with virtual copy and no deallocate is changed: its data is copied
+into fresh `vm_allocate`d pages, and those pages are sent with `deallocate = true`. The pages
+leave the sender's address space during the send, so nothing can write to them afterwards.
+
+After the call the descriptor is restored. If the send was refused before the body was copied
+in, the pages are freed. If it timed out (`MACH_SEND_TIMED_OUT`, the message pseudo-received
+back), the returned copy is freed. `make_app.py` rebinds `_mach_msg` to libsnow (one lazy-bind
+ordinal byte in the framework), so only Chromium's own calls go through it.
+
 ## 4. Builds
 
 `tools/builds.py` lists the Chromium Legacy releases the project knows (download URL, output
@@ -250,3 +295,11 @@ crashes one at a time:
 12. Sandboxed audio service: no sound, renderer logged `fileport_makefd failed` → the sandbox denied creating the fileport socket (`deny file-write* /private/tmp/libsnow-fp-…`), so the audio sync sockets never reached the renderer; the server is now started before the sandbox. Then the Digidesign plug-in's `GetCurrentProcess()` aborted in `GetOurLSSessionIDInit()` (`deny mach-lookup com.apple.SecurityServer`, then `com.apple.CoreServices.coreservicesd`) → those two lookups allowed. Checked on the MacBook Pro with the Digidesign driver loaded in the sandboxed process: WebAudio and `<audio>` playback (the output device runs exactly while the page plays), microphone capture, no crash; the remaining denials (window server lookups, a preferences write, `sysctl-write` from `sysctlbyname`) are harmless
 13. `/tmp/libsnow-fp-*` sockets piled up (never unlinked) → cleanup at exit and at start
 14. Link dragged over the tab strip crashed in `URLsAndTitlesFromPasteboard` → `fix_dragdrop.py`; drags from the location icon reached no window → pasteboard data written eagerly
+15. GPU process replaced silently under load, exit code 0, no crash report → its IO thread
+    got a Mojo message that didn't parse, and the browser channel error ended the process.
+    Large Mojo messages are sent as copy-on-write out-of-line memory, and on 10.6 the GPU
+    process could see the browser's later writes to that memory → `machmsg.c` (see *Mojo
+    out-of-line messages*).
+    Checked on the MacBook Pro (127, 1080p YouTube with `--gpu-watchdog-timeout-seconds=1`):
+    - before: the GPU process was replaced in 4 of 7 runs, with 1 or 2 replacements each;
+    - after: 0 of 8 runs, one GPU process each time.
