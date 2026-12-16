@@ -48,7 +48,10 @@ int fcntl(int, int, ...); int close(int); int *__error(void); pid_t getpid(void)
 int socket(int, int, int); int bind(int, const void *, unsigned int); int listen(int, int);
 int accept(int, void *, unsigned int *); int connect(int, const void *, unsigned int);
 int setsockopt(int, int, int, const void *, unsigned int);
+int getpeereid(int, unsigned int *, unsigned int *);
+void mach_msg_destroy(mach_msg_header_t *);
 struct snow_tv { long sec; int usec; };
+#define SNOW_SO_SNDTIMEO 0x1005
 #define SNOW_SO_RCVTIMEO 0x1006
 ssize_t read(int, void *, size_t); int unlink(const char *); int chmod(const char *, unsigned short);
 int snprintf(char *, size_t, const char *, ...);
@@ -89,7 +92,21 @@ static int dupfd(int fd) {
   if (c >= 0) fcntl(c, F_SETFD, 1 /* FD_CLOEXEC */);
   return c;
 }
-static uint64_t rand64(void) { return ((uint64_t)arc4random() << 32) | arc4random(); }
+/* tokens: /dev/urandom through libsnow's arc4random_buf (libc.c), which aborts rather than
+   return weak bytes */
+void arc4random_buf(void *, size_t);
+static uint64_t rand64(void) { uint64_t t; arc4random_buf(&t, sizeof t); return t; }
+
+/* Both ends of a transfer belong to the same user: the socket path is predictable and /tmp is
+   shared, so another local user could squat it. Also bound the time either side waits, so a
+   peer that connects and sends nothing can't stall the server thread. */
+static int same_user_peer(int sock, int secs) {
+  struct snow_tv tv = {secs, 0};
+  setsockopt(sock, SOL_SOCKET, SNOW_SO_RCVTIMEO, &tv, sizeof tv);
+  setsockopt(sock, SOL_SOCKET, SNOW_SO_SNDTIMEO, &tv, sizeof tv);
+  unsigned int uid = (unsigned int)-1, gid;
+  return getpeereid(sock, &uid, &gid) == 0 && uid == getuid();
+}
 
 static int port_has_senders(mach_port_t name) {
   int st[10] = {0}; unsigned int cnt = 10;
@@ -116,9 +133,17 @@ static void *mach_server(void *arg) {
     struct { mach_msg_header_t h; uint8_t body[256]; } req;
     memset(&req, 0, sizeof req);
     if (mach_msg(&req.h, MACH_RCV_MSG, 0, sizeof req, portset, 0, 0) != 0) continue;
-    if (req.h.id != SNOW_MSG_ID || !req.h.remote) continue;
+    /* Anyone holding a send right to a fileport can send here (a compromised renderer too).
+       A request is a bare header with a reply right; anything else is destroyed, so rights
+       and out-of-line memory sent to us don't pile up in this process. */
+    unsigned int rbits = req.h.bits & 0x1f;
+    if ((req.h.bits & 0x80000000u) || req.h.id != SNOW_MSG_ID || !req.h.remote ||
+        (rbits != MACH_MSG_TYPE_MOVE_SEND_ONCE && rbits != 17 /* MACH_MSG_TYPE_PORT_SEND */)) {
+      mach_msg_destroy(&req.h);
+      continue;
+    }
     struct reply r; memset(&r, 0, sizeof r);
-    r.h.bits = MACH_MSG_TYPE_MOVE_SEND_ONCE; r.h.size = sizeof r; r.h.remote = req.h.remote;
+    r.h.bits = rbits; r.h.size = sizeof r; r.h.remote = req.h.remote;
     r.h.id = SNOW_MSG_ID + 1; r.pid = getpid();
     pthread_mutex_lock(&fport_lock);
     for (size_t i = 0; i < nfports; i++) {
@@ -132,7 +157,8 @@ static void *mach_server(void *arg) {
       break;
     }
     pthread_mutex_unlock(&fport_lock);
-    mach_msg(&r.h, MACH_SEND_MSG | MACH_SEND_TIMEOUT, sizeof r, 0, 0, 1000, 0);
+    if (mach_msg(&r.h, MACH_SEND_MSG | MACH_SEND_TIMEOUT, sizeof r, 0, 0, 1000, 0) != 0)
+      mach_port_deallocate(mach_task_self_, req.h.remote);   /* the reply right we didn't use */
   }
   return NULL;
 }
@@ -149,6 +175,7 @@ static void *socket_server(void *arg) {
   for (;;) {
     int c = accept(ls, NULL, NULL);
     if (c < 0) continue;
+    if (!same_user_peer(c, 3)) { close(c); continue; }
     uint64_t token = 0; size_t got = 0;
     while (got < 8) { ssize_t n = read(c, (char *)&token + got, 8 - got); if (n <= 0) break; got += n; }
     int fd = -1;
@@ -160,8 +187,6 @@ static void *socket_server(void *arg) {
       /* Keep the descriptor and the connection open until the client confirms receipt:
          closing early lets 10.6's unix-socket GC discard an in-flight socket (e.g. the
          audio sync socket), which then shows up as EPIPE on the other end. */
-      struct snow_tv tv = {3, 0};
-      setsockopt(c, SOL_SOCKET, SNOW_SO_RCVTIMEO, &tv, sizeof tv);
       if (send_fd(c, fd) == 0) { char ack; read(c, &ack, 1); }
       close(fd);
     }
@@ -259,10 +284,13 @@ EXPORT int fileport_makeport(int fd, mach_port_t *port) {
 
 static int recv_fd(int sock) {
   char byte; struct iovec io = {&byte, 1};
-  uint32_t cbuf[8] = {0};
+  uint32_t cbuf[8] = {0};   /* cmsghdr {len, level, type} + up to 5 descriptors */
   struct msghdr m = {0, 0, &io, 1, cbuf, sizeof cbuf, 0};
   if (recvmsg(sock, &m, 0) <= 0) return -1;
-  if (cbuf[1] != SOL_SOCKET || cbuf[2] != SCM_RIGHTS) return -1;
+  if (m.controllen < 16 || cbuf[0] < 16 || cbuf[0] > sizeof cbuf || cbuf[1] != SOL_SOCKET || cbuf[2] != SCM_RIGHTS)
+    return -1;
+  /* exactly one descriptor is expected: close any others */
+  for (uint32_t k = 4; k < cbuf[0] / 4; k++) close((int)cbuf[k]);
   return (int)cbuf[3];
 }
 
@@ -292,7 +320,7 @@ EXPORT int fileport_makefd(mach_port_t port) {
   if (s < 0) goto fail;
   struct sockaddr_un a; memset(&a, 0, sizeof a);
   a.family = AF_UNIX; memcpy(a.path, path, strlen(path) + 1); a.len = sizeof a;
-  if (connect(s, &a, sizeof a) == 0 && write(s, &rp->token, 8) == 8) r = recv_fd(s);
+  if (connect(s, &a, sizeof a) == 0 && same_user_peer(s, 5) && write(s, &rp->token, 8) == 8) r = recv_fd(s);
   if (r >= 0) { char ack = 1; write(s, &ack, 1); }
   close(s);
   if (r >= 0) { fcntl(r, F_SETFD, 1); return r; }
