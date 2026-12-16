@@ -96,14 +96,15 @@ EXPORT kern_return_t mach_msg(mach_msg_header_t *msg, int option, unsigned int s
          memory, whose address is now in the descriptor. The caller resends from its own
          buffer, so that copy is not needed. */
       if (d->address) vm_deallocate(mach_task_self_, d->address & ~(PAGE - 1), page_span(d->address, d->size));
-    } else if (kr == MACH_SEND_INVALID_DATA || kr == MACH_SEND_INVALID_DEST || kr == MACH_SEND_INVALID_HEADER ||
-               kr == MACH_SEND_INVALID_REPLY || kr == MACH_SEND_INVALID_NOTIFY || kr == MACH_SEND_MSG_TOO_SMALL ||
-               kr == MACH_SEND_NO_BUFFER || kr == MACH_SEND_TOO_LARGE) {
+    } else if (kr == MACH_SEND_INVALID_DEST || kr == MACH_SEND_INVALID_HEADER || kr == MACH_SEND_INVALID_REPLY ||
+               kr == MACH_SEND_INVALID_NOTIFY || kr == MACH_SEND_MSG_TOO_SMALL || kr == MACH_SEND_NO_BUFFER ||
+               kr == MACH_SEND_TOO_LARGE) {
       /* refused before the body was copied in: our pages are still ours */
       vm_deallocate(mach_task_self_, d->address, page_span(0, d->size));
     }
-    /* sent (or a body error, after which the kernel has deallocated what it copied in):
-       nothing of ours is left to free */
+    /* sent, or a body error (MACH_SEND_INVALID_DATA and the like can come part-way through the
+       body, after the kernel has already deallocated some of our pages: freeing them again
+       could unmap memory reused since, so a rare error leaks a copy instead) */
     d->address = orig[i]; d->deallocate = 0;
   }
   return kr;
