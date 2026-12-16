@@ -100,12 +100,25 @@ static uint64_t rand64(void) { uint64_t t; arc4random_buf(&t, sizeof t); return 
 /* Both ends of a transfer belong to the same user: the socket path is predictable and /tmp is
    shared, so another local user could squat it. Also bound the time either side waits, so a
    peer that connects and sends nothing can't stall the server thread. */
-static int same_user_peer(int sock, int secs) {
-  struct snow_tv tv = {secs, 0};
+static int same_user_peer_ms(int sock, int ms) {
+  struct snow_tv tv = {ms / 1000, (ms % 1000) * 1000};
   setsockopt(sock, SOL_SOCKET, SNOW_SO_RCVTIMEO, &tv, sizeof tv);
   setsockopt(sock, SOL_SOCKET, SNOW_SO_SNDTIMEO, &tv, sizeof tv);
   unsigned int uid = (unsigned int)-1, gid;
   return getpeereid(sock, &uid, &gid) == 0 && uid == getuid();
+}
+
+/* Client-side wait for a fileport's owner (fileport_makefd): FP_WAIT_MS normally, FP_WAIT_SHORT_MS
+   for FP_PENALTY_S seconds after a wait ran out. */
+#define FP_WAIT_MS 500
+#define FP_WAIT_SHORT_MS 50
+#define FP_PENALTY_S 10
+long time(long *);
+static volatile long last_timeout;
+static int wait_ms(void) { return time(NULL) - last_timeout < FP_PENALTY_S ? FP_WAIT_SHORT_MS : FP_WAIT_MS; }
+static void timed_out(void) {
+  last_timeout = time(NULL);
+  static const char msg[] = "libsnow: fileport owner did not answer in time\n"; write(2, msg, sizeof msg - 1);
 }
 
 static int port_has_senders(mach_port_t name) {
@@ -175,7 +188,7 @@ static void *socket_server(void *arg) {
   for (;;) {
     int c = accept(ls, NULL, NULL);
     if (c < 0) continue;
-    if (!same_user_peer(c, 3)) { close(c); continue; }
+    if (!same_user_peer_ms(c, 3000)) { close(c); continue; }
     uint64_t token = 0; size_t got = 0;
     while (got < 8) { ssize_t n = read(c, (char *)&token + got, 8 - got); if (n <= 0) break; got += n; }
     int fd = -1;
@@ -309,10 +322,18 @@ EXPORT int fileport_makefd(mach_port_t port) {
   memset(&buf, 0, sizeof buf);
   buf.h.bits = MACH_MSG_TYPE_COPY_SEND | (MACH_MSG_TYPE_MAKE_SEND_ONCE << 8);
   buf.h.size = sizeof(mach_msg_header_t); buf.h.remote = port; buf.h.local = reply; buf.h.id = SNOW_MSG_ID;
+  /* This runs on the caller's thread: in the browser, the IO thread reading a child's Mojo
+     channel. The port's owner answers from a dedicated thread, in well under a millisecond
+     when it is a real fileport; a compromised child can hand over a port it holds itself and
+     never answer, or answer and then stall the socket. So the waits are short, and shorter
+     still for a while after one of them ran out: a burst of fake descriptors costs the IO
+     thread tens of milliseconds each, not seconds. */
+  int ms = wait_ms();
   kern_return_t kr = mach_msg(&buf.h, MACH_SEND_MSG | MACH_RCV_MSG | MACH_SEND_TIMEOUT | MACH_RCV_TIMEOUT,
-                              sizeof(mach_msg_header_t), sizeof buf, reply, 5000, 0);
+                              sizeof(mach_msg_header_t), sizeof buf, reply, ms, 0);
   mach_port_mod_refs(mach_task_self_, reply, MACH_PORT_RIGHT_RECEIVE, -1);
   struct reply *rp = (struct reply *)&buf.h;
+  if (kr == 0x10004003 /* MACH_RCV_TIMED_OUT */ || kr == 0x10000004 /* MACH_SEND_TIMED_OUT */) timed_out();
   if (kr != 0 || rp->h.id != SNOW_MSG_ID + 1 || !rp->ok) goto fail;
   char path[104];
   snprintf(path, sizeof path, "/tmp/libsnow-fp-%u-%d", getuid(), rp->pid);
@@ -320,8 +341,9 @@ EXPORT int fileport_makefd(mach_port_t port) {
   if (s < 0) goto fail;
   struct sockaddr_un a; memset(&a, 0, sizeof a);
   a.family = AF_UNIX; memcpy(a.path, path, strlen(path) + 1); a.len = sizeof a;
-  if (connect(s, &a, sizeof a) == 0 && same_user_peer(s, 5) && write(s, &rp->token, 8) == 8) r = recv_fd(s);
+  if (connect(s, &a, sizeof a) == 0 && same_user_peer_ms(s, ms) && write(s, &rp->token, 8) == 8) r = recv_fd(s);
   if (r >= 0) { char ack = 1; write(s, &ack, 1); }
+  else if (*__error() == 35 /* EAGAIN: SO_RCVTIMEO ran out */) timed_out();
   close(s);
   if (r >= 0) { fcntl(r, F_SETFD, 1); return r; }
 fail:
